@@ -30,11 +30,10 @@ python and php. Each program must run. If this fails, the plan changes.
 | 8 | Services | Not started |
 | 9 | Import from Homebrew and nanobrew | Not started |
 | 10 | [Agents](docs/product.md#for-agents): the MCP server | Not started |
-| 11 | [Playgrounds](docs/product.md#playgrounds-proposal) | Proposal |
+| 11 | [Fast Food mode](docs/product.md#fast-food-mode): the sandbox | Not started |
 
 ## Open decisions
 
-- Playgrounds: yes or no. If yes, milestones 10 and 11 can come directly after milestone 4, because they need no
-  desktop app.
+- Milestones 10 and 11 directly after milestone 4, or after the desktop app. They need no desktop app.
 - The first system for the desktop app.
 - Intel Macs: in version 1, later, or never.

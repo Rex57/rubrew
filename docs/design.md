@@ -80,6 +80,14 @@ packages that download now fill up. The others say "Waiting".
 3. When the last file is gone, the ball falls into the bin. The bin closes and goes down, and the other icons close the
    gap.
 
+### The tray
+
+Fast Food shows its tools on a tray with checked paper. An order fills a cup, as an install does.
+
+- **Keep:** the icon flies to the Installed button in the dock (620 ms).
+- **Throw away:** the paper ball.
+- **Clear the tray:** a bin comes up in the corner, and the tools hop into it, one after the other (520 ms for each).
+
 ### When work is slow
 
 - The work starts at once. An animation never makes it wait.

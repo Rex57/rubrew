@@ -4,6 +4,13 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D11. Fast Food mode: try a tool in a sandbox (2026-12-21)
+
+An agent selects the sandbox or a normal install for each package. The sandbox is called Fast Food in the app: order,
+eat, and RuBrew cleans up. A tool list for each project comes later.
+**Why:** an agent can test tools with no risk for the user's files and no leftovers. Other tools already have a list for
+each project, but we found none with "try, then keep or throw away" in an app.
+
 ## D10. AI agents can use RuBrew (2026-12-21)
 
 RuBrew has an MCP server, so an agent can get a package without a typed command. RuBrew asks the user before a package

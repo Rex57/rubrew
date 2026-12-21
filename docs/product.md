@@ -63,7 +63,7 @@ Mac apps (casks) work only on macOS.
 
 ## The desktop app
 
-Four screens: Installed, Updates, Discover and Storage, plus Settings. The user selects one of [two views](design.md#two-views): icons or lists. There is no Doctor screen and no
+Five screens: Installed, Updates, Discover, Fast Food and Storage, plus Settings. The user selects one of [two views](design.md#two-views): icons or lists. There is no Doctor screen and no
 Cleanup screen, because RuBrew does that work. "Needs" and "Used by" on each package replace the tree and leaves commands.
 
 Installed packages are in groups. Homebrew's data has no categories, so the groups use only facts that RuBrew knows:
@@ -82,30 +82,45 @@ The app is written in Rust with GPUI and gpui-kit. It starts the `rubrew` progra
 
 ## For agents
 
-An AI agent can ask RuBrew for a package through MCP, and no person types a command. RuBrew gives the agent clear
-answers: what is installed, what a package does, how large it is, and what went wrong.
+An AI agent can ask RuBrew for a package through MCP, and no person types a command. For each package, the agent
+selects a place:
 
-| The agent can | The user must say yes |
+| | Sandbox (Fast Food mode) | Installed |
+|---|---|---|
+| For | A test, or one task | A tool that stays |
+| What the tool can reach | Only its own folder | The same as every other tool |
+| Does the user have to say yes? | No | Yes, in the app or the terminal. The user can allow single packages for always |
+| When it goes away | By itself | When the user removes it |
+
+The sandbox is the default. RuBrew asks the user itself. It does not depend on the agent program to ask.
+
+The MCP server has few tools, with short answers:
+
+| Tool | What it does |
 |---|---|
-| Search, and read about packages | No |
-| Try a tool in a playground | No |
-| Keep a tool on the computer | Yes, in the app or the terminal. The user can allow single packages for always |
-| Remove a tool that the user chose | Yes |
+| `find` | Searches packages: name, size, what it does |
+| `get` | Gets a package. `place` is `sandbox` or `installed` |
+| `run` | Runs a command in the sandbox and gives back its output |
+| `keep` | Asks the user to move a tool from the sandbox to the installed tools |
+| `throw_away` | Deletes one tool, or everything, from the sandbox |
+| `list` | Shows what is installed and what is in the sandbox |
 
-RuBrew asks the user itself. It does not depend on the agent program to ask.
+## Fast Food mode
 
-## Playgrounds (proposal)
+Order. Eat. We clean the table. Fast Food is the name of the sandbox in the app. Agents and people can use it: "Try
+first" is next to "Install".
 
-A playground is a place to try tools before they stay.
+- A tool on the tray is in the RuBrew folder, but it is not linked. So other programs do not find it.
+- It runs in a sandbox of the system. It can write only in the sandbox folder. It cannot read the user's files. Internet
+  is off, and the user can allow it for one tool.
+- **Keep** links the tool. There is no second download.
+- **Throw away** deletes one tool. **Clear the tray** deletes all of them.
+- It cleans itself: a tool goes away after 24 hours, or the next time RuBrew runs after a restart.
 
-- **For a test:** the agent gets a tool in a playground and runs it there. A tool in a playground can write only in the
-  playground folder, and it cannot read the user's files. Then the user or the agent keeps it or throws it away.
-- **For a project:** a folder lists the tools that it needs. Work in that folder sees only these tools, and the tools of
-  the system itself.
-- **It cleans itself:** a test playground goes away after 24 hours, or the next time RuBrew runs after a restart. One
-  button in the app removes all of them.
+Limits: only commands that run through RuBrew are in the sandbox. Mac apps do not work there.
 
-Limits: only commands that run through RuBrew are protected. Mac apps do not work in a playground.
+Later: a project folder can have its own list of tools. It uses the same parts, but the tools stay as long as the list
+names them.
 
 ## What RuBrew does not do
 
