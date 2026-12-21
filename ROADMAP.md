@@ -30,6 +30,5 @@ python and php. Each program must run. If this fails, the plan changes.
 
 ## Open decisions
 
-- The licence.
 - The first system for the desktop app.
 - Windows and Intel Macs: in version 1, later, or never.

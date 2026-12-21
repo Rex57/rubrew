@@ -34,6 +34,10 @@ RuBrew will stand on the work of others:
 
 RuBrew is not made by these projects, and it has no link with them.
 
+## Licence
+
+[Apache-2.0](LICENSE).
+
 ## More
 
 All pages are on the [docs map](docs/README.md).

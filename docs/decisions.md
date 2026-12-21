@@ -4,6 +4,13 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D5. The licence is Apache-2.0 (2026-12-21)
+
+RuBrew uses Apache-2.0. Code that comes from another project keeps its own licence notice. No code comes from AGPL or
+GPL projects.
+**Why:** it lets everybody use the code, and it fits the licences of zerobrew (MIT or Apache-2.0), nanobrew and GPUI
+(both Apache-2.0).
+
 ## D4. The name is RuBrew (2026-12-21)
 
 The project is RuBrew, the command is `rubrew`, and the folder is `/opt/rubrew`. Older entries use the first
