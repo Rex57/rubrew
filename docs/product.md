@@ -66,6 +66,18 @@ Mac apps (casks) work only on macOS.
 Four screens: Installed, Updates, Discover and Storage, plus Settings. The user selects one of [two views](design.md#two-views): icons or lists. There is no Doctor screen and no
 Cleanup screen, because RuBrew does that work. "Needs" and "Used by" on each package replace the tree and leaves commands.
 
+Installed packages are in groups. Homebrew's data has no categories, so the groups use only facts that RuBrew knows:
+
+| Group | What is in it |
+|---|---|
+| Apps | Mac apps (casks) that the user installed |
+| Tools | Terminal packages that the user installed |
+| Fonts | Fonts that the user installed |
+| Helpers | Packages that came because another package needs them. They stay in one closed folder |
+
+RuBrew removes a helper when no package needs it. If the user installs a helper by name, it moves to Tools and stays.
+For this, RuBrew records for each package whether the user asked for it.
+
 The app is written in Rust with GPUI and gpui-kit. It starts the `rubrew` program and shows its result.
 
 ## What RuBrew does not do
@@ -80,5 +92,6 @@ The app is written in Rust with GPUI and gpui-kit. It starts the `rubrew` progra
 | Package | A tool or a library for the terminal. Homebrew calls it a formula |
 | App (cask) | A desktop app for macOS |
 | Keg | One installed version of one package, in its own folder |
+| Helper | A package that is there only because another package needs it. Homebrew calls it a dependency |
 | Leaves | Packages that no other package needs. RuBrew says "chosen by you" |
 | Tree | The list of packages that one package needs |

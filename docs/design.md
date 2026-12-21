@@ -38,6 +38,8 @@ The user selects the view in Settings. Both views have the same screens and the 
 
 - Each package is an icon on one flat ground. A package without its own icon gets a tile with two letters and a colour
   that its name decides.
+- Lines separate the [groups](product.md#the-desktop-app): Apps, Tools, Fonts and Helpers. The helpers are in one folder.
+  A click opens it, and the icons fly out to their places.
 - A dock at the bottom holds the screens. It stays sharp and active at all times.
 - A click on an icon opens the package: the icon flies to the middle, the other icons turn to frost, and the details
   come up below. A click anywhere, or Escape, sends the icon back.
