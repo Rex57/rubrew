@@ -1,0 +1,39 @@
+# RuBrew
+
+> Status: draft · Owner: Rex57 · Reviewed: 2026-12-21
+
+**Root beer for your terminal.** A package manager for macOS and Linux that installs Homebrew packages, written in Rust.
+
+> **Nothing to install yet.** RuBrew is at the start: this repository holds the plan, and no release exists.
+> The [roadmap](ROADMAP.md) shows the current step.
+
+## The plan
+
+- **`rubrew`, the command-line program.** It installs, upgrades and removes Homebrew packages in its own folder,
+  `/opt/rubrew`. It does not need Homebrew, and it does not touch a Homebrew install.
+- **RuBrew for the desktop.** An app built with [GPUI](https://github.com/zed-industries/gpui), for people who like a window more than a terminal.
+
+There will be two downloads:
+
+| Download | For | Contains |
+|---|---|---|
+| RuBrew CLI | Servers, and people who use only the terminal | The `rubrew` command. No desktop code |
+| RuBrew | Desktop computers | The app and the `rubrew` command |
+
+## The name
+
+"Ru" comes from Rust, and "RuBrew" sounds like "root beer".
+
+## Thanks
+
+RuBrew will stand on the work of others:
+
+- [Homebrew](https://brew.sh) makes and hosts the packages.
+- [zerobrew](https://github.com/zerobrewhq/zerobrew) is the planned base for the install engine.
+- [nanobrew](https://github.com/justrach/nanobrew) is a guide for app upgrades, rollback and services.
+
+RuBrew is not made by these projects, and it has no link with them.
+
+## More
+
+All pages are on the [docs map](docs/README.md).

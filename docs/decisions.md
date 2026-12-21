@@ -1,0 +1,28 @@
+# Decisions
+
+> Status: draft · Owner: Rex57 · Reviewed: 2026-12-21
+
+A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
+
+## D4. The name is RuBrew (2026-12-21)
+
+The project is RuBrew, the command is `rubrew`, and the folder is `/opt/rubrew`. Older entries use the first
+working name, RustBrew.
+**Why:** other projects already use "RustBrew". The new name was free on GitHub, crates.io and Homebrew on this day, and
+the folder fits the limit of 13 characters on Apple silicon.
+
+## D3. Start with one test (2026-12-21)
+
+The first step is milestone 0 only: zerobrew with the folder `/opt/rustbrew` and five packages.
+**Why:** it is small, and it tests the largest assumption. If it fails, little work is lost.
+
+## D2. One command-line program, two downloads (2026-12-21)
+
+The server download holds only the command-line program. The desktop download holds the GPUI app and the same
+command-line program.
+**Why:** a server must not download desktop code, and a desktop user can still use the terminal.
+
+## D1. A new repository (2026-12-21)
+
+RustBrew has its own repository, apart from Nanobrew UI.
+**Why:** it is a different product with its own engine. Nanobrew UI controls `nb`.
