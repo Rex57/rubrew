@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="96" alt="RuBrew logo: a glass of root beer">
+
 # RuBrew
 
 > Status: draft · Owner: Rex57 · Reviewed: 2026-12-21

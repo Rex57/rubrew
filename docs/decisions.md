@@ -4,6 +4,17 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D8. Two views: icons first, Classic second (2026-12-21)
+
+The app opens with an icon view, like the home screen of a phone. The list view stays as "Classic".
+**Why:** other package apps all look the same. The icon view must feel fresh, and people who like lists keep them.
+
+## D7. Logo, colours and main line (2026-12-21)
+
+The logo is the root beer float. The colours come from the glass: root beer, vanilla and rust. The details are in
+[Design](design.md).
+**Why:** one picture says the name, and it does not look like Homebrew's mug or the Rust logo.
+
 ## D6. RuBrew cleans itself (2026-12-21)
 
 The user never needs a cleanup or repair command. The rules are in [Product](product.md#how-it-cleans-itself).

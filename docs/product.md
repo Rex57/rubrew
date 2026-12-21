@@ -63,7 +63,7 @@ Mac apps (casks) work only on macOS.
 
 ## The desktop app
 
-Four screens: Installed, Updates, Discover and Storage. Settings is at the bottom. There is no Doctor screen and no
+Four screens: Installed, Updates, Discover and Storage, plus Settings. The user selects one of [two views](design.md#two-views): icons or lists. There is no Doctor screen and no
 Cleanup screen, because RuBrew does that work. "Needs" and "Used by" on each package replace the tree and leaves commands.
 
 The app is written in Rust with GPUI and gpui-kit. It starts the `rubrew` program and shows its result.
