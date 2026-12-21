@@ -90,15 +90,23 @@ Fast Food shows its tools on a tray with checked paper. An order fills a cup, as
 
 ### Controls
 
-- **Switch:** the sign on the door of a restaurant. OPEN is on, and CLOSED is off. A click turns the sign around, and it
-  swings on its string. For a screen reader it is a normal switch that says "on" or "off".
-- **Choice:** the buttons of a soda machine. The selected button stays down and lights up. The button before it comes up
-  again. The choice between Fizz and Classic uses large buttons with a small picture of each view.
-- **Agents:** a row of taps on one RuBrew machine, one tap for each agent that RuBrew found. The user pulls the handle
-  down, or clicks it. The cup below fills while RuBrew adds the MCP connection and then the skill. Push the handle up, and
-  the cup empties: RuBrew removes both. "Pull all" connects all agents.
+All controls are flat, and they are the buttons that a package has: "Install", "Try first" and "Remove". No models, no
+light and no shadow.
 
-GPUI can turn and scale only pictures, not normal elements. So the sign and the handles are pictures.
+- **On and off:** one button. Dark with "On", or an outline with "Off".
+- **Choice:** one button for each value, side by side. The selected one is dark, and the others are an outline.
+- One size in Settings: 36 px high, 10 px corners, at least 92 px wide. The right edges are in one line.
+
+The scenes with the machine, the tray and the bin show work that happens now. They are not controls. The one exception
+is "Connect your agents": a row of taps, one for each agent. The user pulls a handle, and the cup fills while RuBrew
+adds the MCP connection and then the skill. Push the handle up, and RuBrew removes both.
+
+### Classic lists
+
+- A row has fixed columns: icon, name, size or version, and one quiet word such as "Installed".
+- A row has no buttons, except on the Fast Food tray. The details at the right hold the buttons, always in the same place
+  under the name.
+- The title, the rows and the right edge of each screen start and end on the same lines.
 
 ### The mop
 
