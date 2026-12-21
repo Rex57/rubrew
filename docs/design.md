@@ -97,9 +97,15 @@ light and no shadow.
 - **Choice:** one button for each value, side by side. The selected one is dark, and the others are an outline.
 - One size in Settings: 36 px high, 10 px corners, at least 92 px wide. The right edges are in one line.
 
-The scenes with the machine, the tray and the bin show work that happens now. They are not controls. The one exception
-is "Connect your agents": a row of taps, one for each agent. The user pulls a handle, and the cup fills while RuBrew
-adds the MCP connection and then the skill. Push the handle up, and RuBrew removes both.
+The scenes with the machine, the tray and the bin show work that happens now. They are not controls. "Connect your
+agents" is the one place where a machine is also the control:
+
+- **Fizz:** the machine of the RuBrew update, one for each agent, with the name of the agent on it. The user pulls the
+  handle at the side, or clicks it. The glass fills while RuBrew adds the MCP connection and then the skill, and foam
+  means "Connected". Push the handle up, and the glass empties: RuBrew removes both.
+- **Classic:** no machine. Settings shows one plain row for each agent, with "Connect" or "Disconnect".
+
+A change of the page or the view closes every open window of the old page. Work that runs goes on.
 
 ### Classic lists
 
