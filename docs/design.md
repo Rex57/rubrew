@@ -107,6 +107,16 @@ agents" is the one place where a machine is also the control:
 
 A change of the page or the view closes every open window of the old page. Work that runs goes on.
 
+### Package icons
+
+Homebrew has no icons in its data. RuBrew uses the first one that exists:
+
+1. **An installed Mac app:** the app's own icon, from the app on the disk.
+2. **A logo from the list in RuBrew:** one colour, on the RuBrew colour that is nearest to the brand.
+3. **The first two letters of the name.**
+
+The logos come with RuBrew. It never loads an icon from a website, because that tells the website what the user looks at.
+
 ### Classic lists
 
 - A row has fixed columns: icon, name, size or version, and one quiet word such as "Installed".

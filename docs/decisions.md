@@ -4,6 +4,14 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D15. Logos come with RuBrew, from a list checked by hand (2026-12-21)
+
+The source is Simple Icons (3,478 logos in version 16.41.0). About 44 of the 100 tools that people install most from
+Homebrew have a logo there. The order of the sources is in [Design](design.md#package-icons).
+**Why by hand:** a name alone gives wrong logos. "delta" in that set is the airline, not the tool.
+**Rules:** the logos belong to their owners, and some have their own licence. RuBrew names the sources on a credits page,
+uses no logo that forbids commercial use, and removes a logo when its owner asks.
+
 ## D14. No Updates screen (2026-12-21)
 
 Installed has a button that shows only the packages with an update, and "Update all" is next to it.
