@@ -4,6 +4,12 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D9. The icon view is "Fizz", and it is the default (2026-12-21)
+
+The main line is "Press. Pour. Enjoy. We wash the glass." An update looks like a root beer that fills the icon, and a
+remove looks like a paper ball that falls into a bin. The details are in [Design](design.md#motion).
+**Why:** the name, the text and the motion tell the same story, and each motion shows real progress.
+
 ## D8. Two views: icons first, Classic second (2026-12-21)
 
 The app opens with an icon view, like the home screen of a phone. The list view stays as "Classic".

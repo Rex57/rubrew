@@ -4,7 +4,12 @@
 
 > Status: draft · Owner: Rex57 · Reviewed: 2026-12-21
 
-**Root beer for your terminal.** A package manager for macOS and Linux that installs Homebrew packages, written in Rust.
+**Press. Pour. Enjoy. We wash the glass.**
+
+Using RuBrew is like getting a root beer from a self-serve machine. You choose your cup, press once, and enjoy it. Old
+versions, downloads and leftovers are our job.
+
+RuBrew is a package manager for macOS and Linux that installs Homebrew packages. It is written in Rust.
 
 > **Nothing to install yet.** RuBrew is at the start: this repository holds the plan, and no release exists.
 > The [roadmap](ROADMAP.md) shows the current step.

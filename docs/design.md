@@ -34,7 +34,7 @@ Text on the Fizz ground:
 
 The user selects the view in Settings. Both views have the same screens and the same functions.
 
-**Fizz** is the first view that a new user sees. "Fizz" is a working name.
+**Fizz** is the default view.
 
 - Each package is an icon on one flat ground. A package without its own icon gets a tile with two letters and a colour
   that its name decides.
@@ -43,8 +43,7 @@ The user selects the view in Settings. Both views have the same screens and the 
 - A dock at the bottom holds the screens. It stays sharp and active at all times.
 - A click on an icon opens the package: the icon flies to the middle, the other icons turn to frost, and the details
   come up below. A click anywhere, or Escape, sends the icon back.
-- A package that is not installed is an empty cup. During an install the cup fills with its colour, with foam on top.
-  The level is the real progress.
+- A package that is not installed is an empty cup.
 
 **Classic** has a sidebar, lists and a detail pane. The sidebar can close to icons only.
 
@@ -54,14 +53,43 @@ The user selects the view in Settings. Both views have the same screens and the 
 |---|---|---|
 | Open or close a package in Fizz | The icon, from its place to the middle and back, with one small bounce | Spring, 420 ms response, damping 0.72 |
 | Frost | The sharp icons fade out, and the blurred copies fade in | 180 ms |
-| Install | The level in the cup, or the bar in Classic | Follows the real progress |
-| Remove | The icon shrinks away, then the others close the gap | 150 ms, then a 280 ms spring |
+| Install or update one package | See "The pour" | Follows the real progress |
+| Update all | See "The pour" | Follows the real progress |
+| Remove | See "The paper ball" | Follows the real progress, then a fall of 560 ms |
 | Selection in a list or the dock | The mark slides to the new place | 280 ms spring, no bounce |
 | Details in Classic | They fade in and move 7 px | 180 ms |
 | Small sidebar | The width, and the words fade | 280 ms spring, no bounce |
 | Space freed | The number counts up once | 600 ms |
 
-Rules:
+### The pour
+
+1. The icon turns grey, or stays an empty cup for a new package.
+2. The RuBrew machine comes down from the top edge, and its lever moves.
+3. Root beer flows into the icon. The surface has waves and foam, and bubbles rise. The level is the real progress:
+   the download is 85%, unpacking goes to 95%, and links go to 100%.
+4. The flow stops, the machine goes up, and the colour of the icon comes back with a check mark.
+
+With "Update all" there is no machine. The dot on each icon becomes a turning ring, and all these icons turn grey. The
+packages that download now fill up. The others say "Waiting".
+
+### The paper ball
+
+1. The details fade out, and a bin comes up from the bottom edge.
+2. The icon is crushed like paper. How far it is crushed is the real progress: deleted files of all files. The text shows
+   the numbers.
+3. When the last file is gone, the ball falls into the bin. The bin closes and goes down, and the other icons close the
+   gap.
+
+### When work is slow
+
+- The work starts at once. An animation never makes it wait.
+- The ball moves a little at all times, so a slow remove never looks stuck.
+- No news from the engine for 3 seconds: the text says what RuBrew waits for.
+- The user can close the view at any time. The work goes on, and the bottom line shows it.
+
+For this, the engine must report bytes during a download, and the number of deleted files during a remove.
+
+### Rules
 
 - A movement can turn around at any moment, from its current place.
 - Search results never move.
@@ -71,8 +99,9 @@ Rules:
 
 ## Words
 
-- Main line: "It cleans up after itself."
-- The story: "Press. Pour. Enjoy. We wash the glass." RuBrew is like self-serve root beer. You choose your cup, press
-  once, and enjoy it. Old versions, downloads and leftovers are our job.
+- Main line: "Press. Pour. Enjoy. We wash the glass."
+- The story: "Using RuBrew is like getting a root beer from a self-serve machine. You choose your cup, press once, and
+  enjoy it. Old versions, downloads and leftovers are our job."
+- For developers: "It cleans up after itself."
 - We write short and plain. We say only numbers that we measured. We thank Homebrew, zerobrew and nanobrew, and we never
   make fun of them.

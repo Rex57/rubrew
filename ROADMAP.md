@@ -34,4 +34,3 @@ python and php. Each program must run. If this fails, the plan changes.
 
 - The first system for the desktop app.
 - Intel Macs: in version 1, later, or never.
-- The name of the icon view. The working name is Fizz.
