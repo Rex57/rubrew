@@ -80,6 +80,33 @@ For this, RuBrew records for each package whether the user asked for it.
 
 The app is written in Rust with GPUI and gpui-kit. It starts the `rubrew` program and shows its result.
 
+## For agents
+
+An AI agent can ask RuBrew for a package through MCP, and no person types a command. RuBrew gives the agent clear
+answers: what is installed, what a package does, how large it is, and what went wrong.
+
+| The agent can | The user must say yes |
+|---|---|
+| Search, and read about packages | No |
+| Try a tool in a playground | No |
+| Keep a tool on the computer | Yes, in the app or the terminal. The user can allow single packages for always |
+| Remove a tool that the user chose | Yes |
+
+RuBrew asks the user itself. It does not depend on the agent program to ask.
+
+## Playgrounds (proposal)
+
+A playground is a place to try tools before they stay.
+
+- **For a test:** the agent gets a tool in a playground and runs it there. A tool in a playground can write only in the
+  playground folder, and it cannot read the user's files. Then the user or the agent keeps it or throws it away.
+- **For a project:** a folder lists the tools that it needs. Work in that folder sees only these tools, and the tools of
+  the system itself.
+- **It cleans itself:** a test playground goes away after 24 hours, or the next time RuBrew runs after a restart. One
+  button in the app removes all of them.
+
+Limits: only commands that run through RuBrew are protected. Mac apps do not work in a playground.
+
 ## What RuBrew does not do
 
 - It does not make packages. Homebrew makes and hosts them.

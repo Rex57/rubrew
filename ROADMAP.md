@@ -29,8 +29,12 @@ python and php. Each program must run. If this fails, the plan changes.
 | 7 | Mac apps (casks) | Not started |
 | 8 | Services | Not started |
 | 9 | Import from Homebrew and nanobrew | Not started |
+| 10 | [Agents](docs/product.md#for-agents): the MCP server | Not started |
+| 11 | [Playgrounds](docs/product.md#playgrounds-proposal) | Proposal |
 
 ## Open decisions
 
+- Playgrounds: yes or no. If yes, milestones 10 and 11 can come directly after milestone 4, because they need no
+  desktop app.
 - The first system for the desktop app.
 - Intel Macs: in version 1, later, or never.

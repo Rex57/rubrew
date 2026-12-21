@@ -4,6 +4,13 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D10. AI agents can use RuBrew (2026-12-21)
+
+RuBrew has an MCP server, so an agent can get a package without a typed command. RuBrew asks the user before a package
+stays on the computer.
+**Why:** agents need tools all the time. Homebrew has an MCP server too, so RuBrew must give more than a copy of its
+commands: safe trials, and one place where the user sees and decides.
+
 ## D9. The icon view is "Fizz", and it is the default (2026-12-21)
 
 The main line is "Press. Pour. Enjoy. We wash the glass." An update looks like a root beer that fills the icon, and a
