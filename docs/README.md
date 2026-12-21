@@ -9,6 +9,8 @@ The map of the docs. It holds no facts of its own: it sends each question to the
 | Question | Page |
 |---|---|
 | What is RuBrew? | [README](../README.md) |
+| Who is it for, what does it promise, and how does it clean itself? | [Product](product.md) |
+| What does a word such as keg, leaves or tree mean? | [Product: Words](product.md#words) |
 | What is done, and what comes next? | [Roadmap](../ROADMAP.md) |
 | Which decisions are open? | [Roadmap: Open decisions](../ROADMAP.md#open-decisions) |
 | What did we decide, and why? | [Decisions](decisions.md) |

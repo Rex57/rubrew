@@ -4,6 +4,11 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D6. RuBrew cleans itself (2026-12-21)
+
+The user never needs a cleanup or repair command. The rules are in [Product](product.md#how-it-cleans-itself).
+**Why:** old versions and downloads that stay on the disk are the owner's main problem with other tools.
+
 ## D5. The licence is Apache-2.0 (2026-12-21)
 
 RuBrew uses Apache-2.0. Code that comes from another project keeps its own licence notice. No code comes from AGPL or
