@@ -11,6 +11,8 @@ The map of the docs. It holds no facts of its own: it sends each question to the
 | What is RuBrew? | [README](../README.md) |
 | Who is it for, what does it promise, and how does it clean itself? | [Product](product.md) |
 | How do AI agents use RuBrew, and what is Fast Food mode? | [Product: For agents](product.md#for-agents) |
+| What happens when I close the window, and how does RuBrew update itself? | [Product: When the window closes](product.md#when-the-window-closes) |
+| What does an agent read about RuBrew? | [The skill](../skills/rubrew/SKILL.md) (a draft) |
 | What does RuBrew look like, how does it move, and how does it speak? | [Design](design.md) |
 | What does a word such as keg, leaves or tree mean? | [Product: Words](product.md#words) |
 | What is done, and what comes next? | [Roadmap](../ROADMAP.md) |

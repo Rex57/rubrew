@@ -88,6 +88,24 @@ Fast Food shows its tools on a tray with checked paper. An order fills a cup, as
 - **Throw away:** the paper ball.
 - **Clear the tray:** a bin comes up in the corner, and the tools hop into it, one after the other (520 ms for each).
 
+### Controls
+
+- **Switch:** a small glass. On: root beer flows in, bubbles rise, and the ball of foam goes to the right.
+- **Choice of a few words:** a glass tube. The selected word is a piece of root beer with foam on top, and it slides.
+- **Choice of the view:** two small pictures of the real views.
+
+### The mop
+
+It is always in the right corner of the bottom line. It stands still when there is nothing to do, and moves while RuBrew
+cleans or checks. After the work, the "freed" label appears next to it.
+
+### RuBrew updates itself
+
+- **The user starts it:** the whole app turns to frost, a glass lands with two small bounces, and the machine fills it.
+  Then the foam rises, and "Restart" and "Later" appear.
+- **By itself:** no big scene. A small glass fills in place of the mop. When it is full, a small window asks for the
+  restart.
+
 ### When work is slow
 
 - The work starts at once. An animation never makes it wait.

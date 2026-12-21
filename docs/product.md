@@ -38,6 +38,39 @@ such as `cleanup` and `doctor`. The disk fills up when the user forgets them.
 5. To go back to an old command-line version, it downloads that version again. For a Mac app it keeps the old version for
    7 days.
 
+## How the user knows that all is well
+
+There is no doctor command. RuBrew checks after each change, and once a day: every package starts, every link is right, no
+leftovers, and the database is healthy.
+
+- **A small mop** in the corner of the app shows that RuBrew cleans or checks. A click shows the steps and the last
+  check.
+- A fault that RuBrew can repair: it repairs it, and says so there.
+- A fault that it cannot repair: the package shows it in one sentence, with one button.
+
+## When the window closes
+
+The app shows the work, and the `rubrew` program does it. So the work does not need the window.
+
+| The user | What happens |
+|---|---|
+| Closes the window, and nothing runs | The app ends. Nothing runs in the background |
+| Closes the window during work | RuBrew asks: finish in the background, or stop safely. "Finish" is the default |
+| Opens the app again during that work | It shows the work at its real level |
+| Kills only the app | The work goes on to its end |
+| Kills everything, or the power fails | The next start of RuBrew finishes the work or takes it back. The old version stays until the new one works |
+
+## How RuBrew updates itself
+
+1. The new version downloads in the background, and RuBrew checks its signature.
+2. **The command-line program** changes at once: the next command uses the new version.
+3. **The app needs a restart.** A running program cannot change its own code. RuBrew asks, and the user can choose
+   "Later". The restart takes about a second, and the app opens at the same place.
+4. Work that runs now goes on during the restart.
+
+"Update RuBrew by itself" is a setting. It is off at the start. When a package manager such as RuBrew itself or `apt`
+installed the app, that package manager updates it.
+
 ## Where things are
 
 Packages, the database and the `rubrew` program are in `/opt/rubrew`. It is a normal folder, not a container: programs in
@@ -63,7 +96,8 @@ Mac apps (casks) work only on macOS.
 
 ## The desktop app
 
-Five screens: Installed, Updates, Discover, Fast Food and Storage, plus Settings. The user selects one of [two views](design.md#two-views): icons or lists. There is no Doctor screen and no
+Four screens: Installed, Discover, Fast Food and Storage, plus Settings. Installed has a button that shows only the
+packages with an update. The user selects one of [two views](design.md#two-views): icons or lists. There is no Doctor screen and no
 Cleanup screen, because RuBrew does that work. "Needs" and "Used by" on each package replace the tree and leaves commands.
 
 Installed packages are in groups. Homebrew's data has no categories, so the groups use only facts that RuBrew knows:
@@ -100,10 +134,23 @@ The MCP server has few tools, with short answers:
 |---|---|
 | `find` | Searches packages: name, size, what it does |
 | `get` | Gets a package. `place` is `sandbox` or `installed` |
-| `run` | Runs a command in the sandbox and gives back its output |
+| `run` | Runs a command in the sandbox and gives back its output. The agent can add files, and ask for internet |
 | `keep` | Asks the user to move a tool from the sandbox to the installed tools |
 | `throw_away` | Deletes one tool, or everything, from the sandbox |
 | `list` | Shows what is installed and what is in the sandbox |
+
+### MCP and a skill
+
+"Connect your agents" in Settings finds the agents on the computer. The user selects them, and RuBrew gives each one two
+things:
+
+- **The MCP connection:** the tools in the table above.
+- **A skill:** [skills/rubrew/SKILL.md](../skills/rubrew/SKILL.md) (a draft). It teaches the way to work: look first, try in
+  the sandbox, keep one, and throw away the rest.
+
+The connection alone works, because each tool describes itself. The skill makes the agent use the sandbox by habit. The
+agent reads the full skill only when it needs a tool. To disconnect an agent removes both, and nothing else in its
+settings.
 
 ## Fast Food mode
 

@@ -25,7 +25,7 @@ CONFIG = {
     "history": ["archive/"],
     "logs": ["CHANGELOG.md", "docs/decisions.md"],
     "agent_files": ["CLAUDE.md", "*/CLAUDE.md", "AGENTS.md", "*/AGENTS.md", "GEMINI.md", "*/GEMINI.md",
-                    ".claude/*", ".kiss/*"],
+                    ".claude/*", ".kiss/*", "skills/*"],
     "glossary": "docs/reference/glossary.md",   # its table with an "Old names" column feeds the names check
     "ignore": ["*node_modules/*"],
     "stale_days": 120,                   # a living page not reviewed for this long is a warning

@@ -4,6 +4,23 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D14. No Updates screen (2026-12-21)
+
+Installed has a button that shows only the packages with an update, and "Update all" is next to it.
+**Why:** a second screen with the same packages gives nothing new.
+
+## D13. Closing the window does not stop the work (2026-12-21)
+
+The `rubrew` program does the work, and the app only shows it. The rules are in
+[Product](product.md#when-the-window-closes). A small mop shows cleaning and checks.
+**Why:** a user must never fear that a closed window breaks an install, and must always see what runs.
+
+## D12. An agent gets the MCP connection and a skill; the app restarts for its own update (2026-12-21)
+
+**Why both for the agent:** the connection gives the tools, and the skill gives the habit to try first and clean up.
+**Why a restart:** a compiled app cannot change its own running code. Zed, which also uses GPUI, works in the same way:
+it loads the update in the background and then asks for a restart.
+
 ## D11. Fast Food mode: try a tool in a sandbox (2026-12-21)
 
 An agent selects the sandbox or a normal install for each package. The sandbox is called Fast Food in the app: order,
