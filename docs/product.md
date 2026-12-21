@@ -141,8 +141,8 @@ The MCP server has few tools, with short answers:
 
 ### MCP and a skill
 
-"Connect your agents" in Settings finds the agents on the computer. The user selects them, and RuBrew gives each one two
-things:
+"Connect your agents" in Settings finds the agents on the computer. The user connects each one by itself, and RuBrew
+gives it two things:
 
 - **The MCP connection:** the tools in the table above.
 - **A skill:** [skills/rubrew/SKILL.md](../skills/rubrew/SKILL.md) (a draft). It teaches the way to work: look first, try in

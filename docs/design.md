@@ -90,9 +90,15 @@ Fast Food shows its tools on a tray with checked paper. An order fills a cup, as
 
 ### Controls
 
-- **Switch:** a small glass. On: root beer flows in, bubbles rise, and the ball of foam goes to the right.
-- **Choice of a few words:** a glass tube. The selected word is a piece of root beer with foam on top, and it slides.
-- **Choice of the view:** two small pictures of the real views.
+- **Switch:** the sign on the door of a restaurant. OPEN is on, and CLOSED is off. A click turns the sign around, and it
+  swings on its string. For a screen reader it is a normal switch that says "on" or "off".
+- **Choice:** the buttons of a soda machine. The selected button stays down and lights up. The button before it comes up
+  again. The choice between Fizz and Classic uses large buttons with a small picture of each view.
+- **Agents:** a row of taps on one RuBrew machine, one tap for each agent that RuBrew found. The user pulls the handle
+  down, or clicks it. The cup below fills while RuBrew adds the MCP connection and then the skill. Push the handle up, and
+  the cup empties: RuBrew removes both. "Pull all" connects all agents.
+
+GPUI can turn and scale only pictures, not normal elements. So the sign and the handles are pictures.
 
 ### The mop
 
