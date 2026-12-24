@@ -7,7 +7,7 @@ mod source;
 mod uninstall;
 mod upgrade;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -209,19 +209,15 @@ impl Installer {
         progress: Option<Arc<ProgressCallback>>,
     ) -> Result<ExecuteResult, Error> {
         let permit = self.change_permit(|| {})?;
-        let noted = self.noted(&plan);
-        self.execute_inner(&permit, plan, &noted, link, progress)
-            .await
+        self.execute_inner(&permit, plan, link, progress).await
     }
 
     /// `execute_with_progress` for a caller that has the permit, such as
-    /// `upgrade`, which removes and installs in one change. `noted` is from
-    /// before the change, see [`Installer::noted`].
+    /// `upgrade`, which removes and installs in one change.
     pub(crate) async fn execute_inner(
         &mut self,
         permit: &ChangePermit,
         plan: InstallPlan,
-        noted: &HashSet<String>,
         link: bool,
         progress: Option<Arc<ProgressCallback>>,
     ) -> Result<ExecuteResult, Error> {
@@ -267,9 +263,11 @@ impl Installer {
 
         for item in bottles.iter().copied().chain(&source_items) {
             let name = &item.install_name;
-            self.db.note_unfinished(name)?;
-            if noted.contains(name) {
-                self.remove_leftovers(name)?;
+            let version = item.formula.effective_version();
+            if self.unfinished_versions(name)?.contains(&version) {
+                self.remove_unrecorded(name, &version)?;
+            } else if !self.cellar.has_keg(formula_token(name), &version) {
+                self.db.note_unfinished(name, &version)?;
             }
         }
 
@@ -405,18 +403,13 @@ impl Installer {
         }
 
         for item in &finished {
-            let name = &item.install_name;
-            // The version before this one: it has no record now.
-            if noted.contains(name)
-                && let Err(e) = self.remove_leftovers(name)
-            {
-                error = Some(e);
-                continue;
-            }
-            self.db.note_finished(name)?;
+            let version = item.formula.effective_version();
+            self.db.note_finished(&item.install_name, &version)?;
         }
         for name in positions.keys() {
-            self.drop_empty_note(name)?;
+            if let Err(e) = self.remove_leftovers(name) {
+                error = Some(e);
+            }
         }
         finished.sort_by_key(|item| positions.get(&item.install_name).copied());
         let mut notices = Vec::new();
@@ -461,45 +454,38 @@ impl Installer {
         })
     }
 
-    /// The packages of `plan` that an earlier change left unfinished. Ask
-    /// before a change writes notes of its own.
-    fn noted(&self, plan: &InstallPlan) -> HashSet<String> {
-        plan.items
-            .iter()
-            .map(|item| &item.install_name)
-            .filter(|name| self.db.is_unfinished(name))
-            .cloned()
-            .collect()
+    /// The versions of a package that a change made or took away, and did not
+    /// finish. RuBrew knows nothing about any other folder with no record.
+    fn unfinished_versions(&self, name: &str) -> Result<Vec<String>, Error> {
+        let token = formula_token(name);
+        let notes = self.db.list_unfinished()?.into_iter();
+        Ok(notes.filter(|note| note.0 == token).map(|n| n.1).collect())
     }
 
-    /// Delete the version folders of a package that no record knows: each can
-    /// be half a copy. Only for a package that is in [`Installer::noted`], as
-    /// RuBrew knows nothing about such a folder of another one.
+    /// Delete what unfinished changes left of a package: each version folder
+    /// that has a note and no record. A note goes with its folder.
     fn remove_leftovers(&self, name: &str) -> Result<(), Error> {
-        let token = formula_token(name);
-        // `owner/tap/jq` and `jq` have the same folder.
-        let recorded: HashSet<String> = self
-            .db
-            .list_installed()?
-            .into_iter()
-            .filter(|keg| formula_token(&keg.name) == token)
-            .map(|keg| keg.version)
-            .collect();
-        for keg in self.cellar.list_kegs()? {
-            if keg.name == token && !recorded.contains(&keg.version) {
-                self.linker.unlink_keg(&keg.path)?;
-                self.cellar.remove_keg(token, &keg.version)?;
+        for version in self.unfinished_versions(name)? {
+            self.remove_unrecorded(name, &version)?;
+            if !self.cellar.has_keg(formula_token(name), &version) {
+                self.db.note_finished(name, &version)?;
             }
         }
         Ok(())
     }
 
-    /// Drop the note of a package that has no folder: there is nothing to finish.
-    fn drop_empty_note(&self, name: &str) -> Result<(), Error> {
-        if self.cellar.dir().join(formula_token(name)).exists() {
-            return Ok(());
+    /// Delete a version folder that has a note, but not when a record has it.
+    fn remove_unrecorded(&self, name: &str, version: &str) -> Result<(), Error> {
+        let token = formula_token(name);
+        // `owner/tap/jq` and `jq` have the same folder.
+        let recorded = (self.db.list_installed()?.iter())
+            .any(|keg| formula_token(&keg.name) == token && keg.version == version);
+        if !recorded && self.cellar.has_keg(token, version) {
+            self.linker
+                .unlink_keg(&self.cellar.keg_path(token, version))?;
+            self.cellar.remove_keg(token, version)?;
         }
-        self.db.note_finished(name)
+        Ok(())
     }
 
     pub async fn install(&mut self, names: &[String], link: bool) -> Result<ExecuteResult, Error> {

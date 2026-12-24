@@ -49,7 +49,7 @@ async fn remove_takes_the_program_its_links_and_its_record() {
         assert_eq!(computer.ok(&["list"]).out, "No packages are installed.\n");
 
         let again = computer.rubrew(&[word, "hello"]);
-        assert_eq!(again.code, Some(1));
+        again.ends(1);
         assert_eq!(again.err, "hello is not installed.\n");
     }
 }
@@ -81,7 +81,7 @@ async fn upgrade_replaces_the_old_version() {
     assert_eq!(computer.kegs("other"), ["2.0"]);
 
     let missing = computer.rubrew(&["upgrade", "nosuch"]);
-    assert_eq!(missing.code, Some(1));
+    missing.ends(1);
     assert_eq!(missing.err, "nosuch is not installed.\n");
 }
 
@@ -99,7 +99,7 @@ async fn upgrade_of_all_leaves_a_package_with_no_ready_made_build() {
         computer.age_list();
 
         let named = computer.rubrew(&["upgrade", left]);
-        assert_eq!(named.code, Some(1));
+        named.ends(1);
         assert_eq!(named.err, format!("{NO_TOOL}\n"));
 
         let all = computer.ok(&["upgrade"]);
@@ -135,7 +135,7 @@ async fn an_unknown_name_is_refused() {
 
     let run = computer.rubrew(&["install", "nosuch"]);
 
-    assert_eq!(run.code, Some(1));
+    run.ends(1);
     assert_eq!(
         run.err,
         "There is no package named nosuch in Homebrew's list.\n"
@@ -177,7 +177,7 @@ async fn a_folder_that_cannot_be_made_shows_the_sudo_command() {
 
     let run = computer.rubrew(&["install", "hello"]);
 
-    assert_eq!(run.code, Some(1));
+    run.ends(1);
     let folder = computer.root.display();
     let command = format!("\n  sudo mkdir -p '{folder}' && sudo chown \"$USER\" '{folder}'\n");
     assert!(run.err.contains(&command), "{}", run.err);
@@ -214,7 +214,7 @@ async fn a_failed_download_keeps_the_other_package() {
 
     let run = computer.rubrew(&["install", "one", "two"]);
 
-    assert_eq!(run.code, Some(1));
+    run.ends(1);
     assert!(
         run.err.starts_with("RuBrew could not install two: "),
         "{}",

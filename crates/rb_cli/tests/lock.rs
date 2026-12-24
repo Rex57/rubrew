@@ -59,7 +59,7 @@ fn end(child: Child) -> Run {
 
 fn end_well(child: Child) -> Run {
     let run = end(child);
-    assert_eq!(run.code, Some(0), "{}{}", run.out, run.err);
+    run.ends(0);
     run
 }
 
@@ -247,7 +247,7 @@ async fn ctrl_c_ends_the_wait() {
     let second = end(second);
 
     assert!(ctrl_c.elapsed() < Duration::from_secs(1));
-    assert_eq!(second.code, Some(130));
+    second.ends(130);
     assert_eq!(second.out + &second.err, "");
     assert!(before == snapshot(&computer.root), "something changed");
     kill_hard(first);

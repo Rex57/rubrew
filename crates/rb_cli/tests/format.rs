@@ -31,7 +31,7 @@ async fn is_refused(bad: Package, expected_downloads: usize) {
     for _ in 0..2 {
         let run = computer.rubrew(&["install", "bad"]);
         assert_eq!(run.err, refusal("bad"));
-        assert_eq!(run.code, Some(1));
+        run.ends(1);
         for folder in ["Cellar", "bin", "opt", "store"] {
             assert!(names_in(&computer.root.join(folder)).is_empty(), "{folder}");
         }
@@ -101,7 +101,7 @@ async fn a_package_that_needs_a_refused_one_is_not_installed() {
 
         let others = "RuBrew also did not install middle, app.\n";
         assert_eq!(run.err, refusal("bad") + others);
-        assert_eq!(run.code, Some(1));
+        run.ends(1);
         assert_eq!(computer.ok(&["list"]).out, "good 1.0\nlib 1.0\n");
         assert_eq!(names_in(&computer.root.join("Cellar")), ["good", "lib"]);
         assert_eq!(names_in(&computer.root.join("bin")), ["good", "lib"]);
@@ -129,7 +129,7 @@ async fn a_refused_new_version_leaves_the_old_one() {
 
         let named = computer.rubrew(&["upgrade", "app"]);
         assert_eq!(named.err, refused);
-        assert_eq!(named.code, Some(1));
+        named.ends(1);
         assert_eq!(computer.program("app").unwrap(), "app 1.0");
 
         // As for a package with no ready-made build: it does not fail each upgrade.

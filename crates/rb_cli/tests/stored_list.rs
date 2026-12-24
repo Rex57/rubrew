@@ -73,7 +73,7 @@ async fn a_stored_list_that_is_busy_is_not_deleted() {
 
     let run = computer.rubrew(&["list"]);
 
-    assert_eq!(run.code, Some(1), "{}", run.out);
+    run.ends(1);
     assert!(run.err.contains("locked"), "{}", run.err);
     drop(hold);
     assert!(before == std::fs::read(stored(&computer)).unwrap());
@@ -90,7 +90,7 @@ async fn a_folder_in_the_place_of_the_stored_list_is_not_deleted() {
 
     for args in [&["list"][..], &["install", "two"], &["remove", "hello"]] {
         let run = computer.rubrew(args);
-        assert_eq!(run.code, Some(1));
+        run.ends(1);
         assert_eq!(
             run.err.matches(file.to_str().unwrap()).count(),
             1,
@@ -170,7 +170,8 @@ async fn a_command_that_waited_uses_the_list_that_is_there_then() {
     })
     .await;
 
-    assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+    run.ends(0);
+    assert_eq!(run.err, "");
     assert_eq!(computer.program("two").unwrap(), "two 1.0");
     assert!(good == std::fs::read(stored(&computer)).unwrap());
 }
@@ -184,7 +185,8 @@ async fn a_list_that_is_damaged_during_a_wait_is_replaced() {
         std::fs::write(stored(computer), "no database ".repeat(1000)).unwrap();
     })
     .await;
-    assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+    run.ends(0);
+    assert_eq!(run.err, "");
 
     // Damage that shows only when the list is used.
     computer.age_list();
@@ -195,7 +197,8 @@ async fn a_list_that_is_damaged_during_a_wait_is_replaced() {
         std::fs::write(stored(computer), bytes).unwrap();
     })
     .await;
-    assert_eq!((run.code, run.err.as_str()), (Some(1), DAMAGED));
+    run.ends(1);
+    assert_eq!(run.err, DAMAGED);
     assert_eq!(computer.ok(&["upgrade"]).err, "");
 }
 
@@ -204,7 +207,8 @@ async fn a_list_that_was_damaged_before_a_wait_is_replaced_after_it() {
     let computer = with_hello().await;
     std::fs::write(stored(&computer), "no database ".repeat(1000)).unwrap();
     let run = after_a_wait(&computer, &["install", "two"], |_| {}).await;
-    assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+    run.ends(0);
+    assert_eq!(run.err, "");
     assert!(
         std::fs::read(stored(&computer))
             .unwrap()
@@ -232,7 +236,7 @@ fn zero_the_middle(computer: &Computer) {
 fn says_damaged_one_time(computer: &Computer, args: &[&str]) {
     let run = computer.rubrew(args);
     assert_eq!(run.err, DAMAGED);
-    assert_eq!(run.code, Some(1));
+    run.ends(1);
     assert!(!stored(computer).exists());
     assert_eq!(computer.ok(args).err, "");
 }

@@ -86,7 +86,10 @@ impl Installer {
             Self::cleanup_materialized(&self.cellar, formula_name, &version);
         })?;
 
-        if let Err(e) = tx.record_install(install_name, &version, &store_key) {
+        if let Err(e) = tx
+            .record_install(install_name, &version, &store_key)
+            .and_then(|()| tx.note_unfinished(install_name, &version))
+        {
             drop(tx);
             Self::cleanup_materialized(&self.cellar, formula_name, &version);
             return Err(e);

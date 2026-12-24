@@ -42,7 +42,7 @@ async fn each_macos_gets_its_own_build_or_the_newest_older_one() {
     ] {
         let (run, build) = install_on(macos, builds).await;
         assert_eq!(build.as_deref(), Some(expected), "{macos}: {}", run.err);
-        assert_eq!(run.code, Some(0), "{macos}: {}", run.err);
+        run.ends(0);
     }
 }
 
@@ -52,7 +52,7 @@ async fn an_older_macos_refuses_a_build_for_a_newer_one() {
     for (macos, build) in [("26.3.1", "arm64_golden_gate"), ("12.7", "arm64_ventura")] {
         let (run, downloaded) = install_on(macos, &[build]).await;
         assert_eq!(downloaded, None, "{macos}");
-        assert_eq!(run.code, Some(1), "{macos}");
+        run.ends(1);
         assert_eq!(
             run.err,
             "RuBrew has no ready-made build of hello for this computer.\n"

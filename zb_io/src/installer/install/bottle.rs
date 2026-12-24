@@ -34,6 +34,13 @@ impl Installer {
         let version = item.formula.effective_version();
         let store_key = &bottle.sha256;
 
+        // A folder that was there before stays: see [`Installer::unfinished_versions`].
+        let is_new = !self.cellar.has_keg(formula_name, &version);
+        let clean_up = |_: &Error| {
+            if is_new {
+                Self::cleanup_materialized(&self.cellar, formula_name, &version);
+            }
+        };
         let keg_path = self
             .cellar
             .materialize(formula_name, &version, store_entry)?;
@@ -42,26 +49,18 @@ impl Installer {
         // package marked installed without its config files.
         crate::cellar::install_etc_var(&keg_path, &self.prefix)
             .map_err(Error::file("failed to install etc/var files"))
-            .inspect_err(|_| {
-                Self::cleanup_materialized(&self.cellar, formula_name, &version);
-            })?;
+            .inspect_err(clean_up)?;
 
         report(InstallProgress::UnpackCompleted {
             name: formula_name.clone(),
         });
 
-        let tx = self.db.transaction().inspect_err(|_| {
-            Self::cleanup_materialized(&self.cellar, formula_name, &version);
-        })?;
-
+        let tx = self.db.transaction().inspect_err(clean_up)?;
         tx.record_install(install_name, &version, store_key)
-            .inspect_err(|_| {
-                Self::cleanup_materialized(&self.cellar, formula_name, &version);
-            })?;
-
-        tx.commit().inspect_err(|_| {
-            Self::cleanup_materialized(&self.cellar, formula_name, &version);
-        })?;
+            // A folder that was there before has no note until now.
+            .and_then(|()| tx.note_unfinished(install_name, &version))
+            .inspect_err(clean_up)?;
+        tx.commit().inspect_err(clean_up)?;
 
         let opt_names: Vec<String> = item
             .formula
@@ -188,7 +187,7 @@ impl Installer {
             )
             .await?;
 
-        self.db.note_unfinished(&cask.install_name)?;
+        self.db.note_unfinished(&cask.install_name, &cask.version)?;
         let keg_path = self.cellar.keg_path(&cask.install_name, &cask.version);
         let mut cleanup = FailedInstallGuard::new(
             &self.linker,
@@ -228,7 +227,7 @@ impl Installer {
         tx.commit()?;
 
         cleanup.disarm();
-        self.db.note_finished(&cask.install_name)
+        self.db.note_finished(&cask.install_name, &cask.version)
     }
 }
 

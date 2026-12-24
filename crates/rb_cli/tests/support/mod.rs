@@ -299,9 +299,10 @@ impl Computer {
     }
 
     /// Like `rubrew`, and the command must end with 0.
+    #[track_caller]
     pub fn ok(&self, args: &[&str]) -> Run {
         let run = self.rubrew(args);
-        assert_eq!(run.code, Some(0), "{args:?}: {}{}", run.out, run.err);
+        run.ends(0);
         run
     }
 
@@ -346,6 +347,15 @@ impl Computer {
                 [],
             )
             .unwrap();
+    }
+}
+
+impl Run {
+    /// The command must have ended with `code`. If not, the test shows all that it said.
+    #[track_caller]
+    pub fn ends(&self, code: i32) {
+        let Self { out, err, .. } = self;
+        assert_eq!(self.code, Some(code), "\noutput: {out}\nerrors: {err}");
     }
 }
 

@@ -51,10 +51,10 @@ impl Database {
     pub(crate) fn check(path: &Path, cellar: &Cellar) -> Result<(), Error> {
         // The folders first: a package has a record or a note before its
         // folder is there, and as long as it is there.
-        let packages: BTreeSet<String> = cellar
+        let packages: BTreeSet<(String, String)> = cellar
             .list_kegs()?
             .into_iter()
-            .map(|keg| keg.name)
+            .map(|keg| (keg.name, keg.version))
             .collect();
         if Self::knows(path, &packages)? {
             return Ok(());
@@ -64,16 +64,17 @@ impl Database {
                 path: path.to_path_buf(),
             });
         }
+        let names: BTreeSet<&String> = packages.iter().map(|(name, _)| name).collect();
         Err(Error::LostDatabase {
-            packages: packages.len(),
+            packages: names.len(),
             cellar: cellar.dir().to_path_buf(),
         })
     }
 
     /// Whether `path` is a healthy database with records, or with a note for
-    /// each of `packages` (a first install that stopped in the middle). With no
-    /// packages, a file that `open` can make or fill is also good.
-    fn knows(path: &Path, packages: &BTreeSet<String>) -> Result<bool, Error> {
+    /// each version folder in `packages` (a first install that stopped in the
+    /// middle). With no packages, a file that `open` can make or fill is also good.
+    fn knows(path: &Path, packages: &BTreeSet<(String, String)>) -> Result<bool, Error> {
         match path.metadata() {
             Ok(file) if file.is_file() && file.len() > 0 => {}
             Ok(file) if file.is_file() => return Ok(packages.is_empty()),
@@ -104,14 +105,8 @@ impl Database {
             if conn.query_row(has_records, [], |row| row.get(0))? {
                 return Ok(true);
             }
-            let mut notes =
-                conn.prepare("SELECT EXISTS (SELECT 1 FROM unfinished WHERE name = ?1)")?;
-            for name in packages {
-                if !notes.query_row(params![name], |row| row.get(0))? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
+            let notes = Self::read_unfinished(&conn)?;
+            Ok(packages.iter().all(|package| notes.contains(package)))
         };
         read().or_else(|e: rusqlite::Error| {
             // Unknown: a table is not there.
@@ -165,10 +160,13 @@ impl Database {
         }
 
         // Not a version of its own: zerobrew does not know it, and need not.
-        conn.execute_batch("CREATE TABLE IF NOT EXISTS unfinished (name TEXT PRIMARY KEY)")
-            .map_err(Error::store(
-                "failed to create the table of unfinished packages",
-            ))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS unfinished
+                 (name TEXT, version TEXT, PRIMARY KEY (name, version))",
+        )
+        .map_err(Error::store(
+            "failed to create the table of unfinished packages",
+        ))?;
 
         if current_version == Self::SCHEMA_VERSION {
             return Ok(());
@@ -271,28 +269,43 @@ impl Database {
         Ok(kegs)
     }
 
-    /// Note, before its folder comes or its links go, that a package can be on
-    /// the disk with no record or no links.
-    pub(crate) fn note_unfinished(&self, name: &str) -> Result<(), Error> {
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO unfinished VALUES (?1)",
-                params![formula_token(name)],
-            )
-            .map_err(Error::store("failed to note an unfinished package"))?;
+    /// Note, before its folder comes or its links go, that this version of a
+    /// package can be on the disk with no record or no links.
+    pub(crate) fn note_unfinished(&self, name: &str, version: &str) -> Result<(), Error> {
+        Self::write_unfinished(&self.conn, name, version)
+    }
+
+    fn write_unfinished(conn: &Connection, name: &str, version: &str) -> Result<(), Error> {
+        conn.execute(
+            "INSERT OR IGNORE INTO unfinished VALUES (?1, ?2)",
+            params![formula_token(name), version],
+        )
+        .map_err(Error::store("failed to note an unfinished package"))?;
         Ok(())
     }
 
-    /// Drop the note of a package that has its record and its links, or no
+    /// Drop the note of a version that has its record and its links, or no
     /// folder.
-    pub(crate) fn note_finished(&self, name: &str) -> Result<(), Error> {
+    pub(crate) fn note_finished(&self, name: &str, version: &str) -> Result<(), Error> {
         self.conn
             .execute(
-                "DELETE FROM unfinished WHERE name = ?1",
-                params![formula_token(name)],
+                "DELETE FROM unfinished WHERE name = ?1 AND version = ?2",
+                params![formula_token(name), version],
             )
             .map_err(Error::store("failed to note a finished package"))?;
         Ok(())
+    }
+
+    /// The name and the version in each note, sorted.
+    pub(crate) fn list_unfinished(&self) -> Result<BTreeSet<(String, String)>, Error> {
+        Self::read_unfinished(&self.conn)
+            .map_err(Error::store("failed to read the unfinished packages"))
+    }
+
+    fn read_unfinished(conn: &Connection) -> Result<BTreeSet<(String, String)>, rusqlite::Error> {
+        conn.prepare("SELECT name, version FROM unfinished")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
     }
 
     pub(crate) fn is_unfinished(&self, name: &str) -> bool {
@@ -500,6 +513,11 @@ impl<'a> InstallTransaction<'a> {
         }
 
         Ok(())
+    }
+
+    /// [`Database::note_unfinished`] in one step with the record.
+    pub(crate) fn note_unfinished(&self, name: &str, version: &str) -> Result<(), Error> {
+        Database::write_unfinished(&self.tx, name, version)
     }
 
     pub fn record_linked_file(

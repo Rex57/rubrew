@@ -52,11 +52,9 @@ impl Installer {
         // here leaves the existing keg intact.
         self.prefetch_plan_bottles(&plan, progress.clone()).await?;
 
-        let noted = self.noted(&plan);
         self.uninstall_by_version(&permit, name, &old.version)?;
 
-        self.execute_inner(&permit, plan, &noted, link, progress)
-            .await
+        self.execute_inner(&permit, plan, link, progress).await
     }
 
     /// Download the bottles in `plan` and unpack them into the store. No-op

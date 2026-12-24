@@ -27,7 +27,7 @@ fn changed(computer: &Computer, packages: &[support::Package]) -> String {
 fn refused(computer: &Computer) {
     for args in [["install", "hello"], ["upgrade", "hello"]] {
         let run = computer.rubrew(&args);
-        assert_eq!(run.code, Some(1));
+        run.ends(1);
         assert_eq!(run.err, NO_LIST);
         assert!(names_in(&computer.root.join("Cellar")).is_empty());
     }
@@ -165,7 +165,7 @@ async fn a_server_that_fails_leaves_the_last_good_list_in_use() {
     let computer = Computer::new(&packages).await;
     computer.server.reset().await;
     let run = computer.rubrew(&["install", "hello"]);
-    assert_eq!(run.code, Some(1));
+    run.ends(1);
     assert!(
         run.err
             .starts_with("RuBrew cannot get Homebrew's package list: "),
@@ -264,7 +264,7 @@ async fn the_ways_without_a_signature_are_closed() {
     const APP: &str = "RuBrew cannot install cask:firefox: this version installs no Mac apps.\n";
     const NO_BUILD: &str = "RuBrew has no ready-made build of tool for this computer.\n";
     let expect = |run: Run, text: &str| {
-        assert_eq!(run.code, Some(1));
+        run.ends(1);
         assert_eq!(run.err, text);
     };
 
@@ -343,7 +343,7 @@ async fn a_normal_build_refuses_the_test_key() {
             .output()
             .unwrap()
             .into();
-        assert_eq!(run.code, Some(1));
+        run.ends(1);
         assert_eq!(run.err, NO_LIST);
         assert!(names_in(&computer.root.join("Cellar")).is_empty());
     }

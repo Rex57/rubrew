@@ -38,7 +38,7 @@ fn is_the_stop(computer: &Computer, run: &Run) {
         )
     );
     assert_eq!(run.out, "");
-    assert_eq!(run.code, Some(1));
+    run.ends(1);
 }
 
 /// `damage` gets the path of the database. Then each command must stop, and
@@ -337,7 +337,7 @@ async fn a_last_remove_that_stopped_in_the_middle() {
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(mode)).unwrap();
     };
     set_mode(0o555);
-    assert_eq!(computer.rubrew(&["remove", "hello"]).code, Some(1));
+    computer.rubrew(&["remove", "hello"]).ends(1);
     set_mode(0o755);
     assert!(bin.join("hello").exists());
 
@@ -383,7 +383,8 @@ async fn a_database_that_is_locked_is_not_damaged() {
     drop(hold);
     for child in [list, remove] {
         let run: Run = child.wait_with_output().unwrap().into();
-        assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+        run.ends(0);
+        assert_eq!(run.err, "");
     }
     assert_eq!(computer.ok(&["list"]).out, "hello 1.0\n");
 
@@ -393,7 +394,7 @@ async fn a_database_that_is_locked_is_not_damaged() {
         .unwrap();
     let run = computer.rubrew(&["list"]);
     drop(hold);
-    assert_eq!(run.code, Some(1));
+    run.ends(1);
     assert!(run.err.contains("locked"), "{}", run.err);
     assert!(!run.err.contains("damaged"), "{}", run.err);
 }
@@ -459,7 +460,7 @@ async fn an_install_that_met_a_file_of_the_user() {
     std::fs::write(&own, "my own file").unwrap();
 
     for _ in 0..2 {
-        assert_eq!(computer.rubrew(&["install", "hello"]).code, Some(1));
+        computer.rubrew(&["install", "hello"]).ends(1);
         assert_eq!(std::fs::read_to_string(&own).unwrap(), "my own file");
     }
 
@@ -468,10 +469,10 @@ async fn an_install_that_met_a_file_of_the_user() {
 }
 
 /// The state that a kill between the record and the links leaves.
-fn unfinish(computer: &Computer, name: &str) {
+fn unfinish(computer: &Computer, name: &str, version: &str) {
     Connection::open(database(computer))
         .unwrap()
-        .execute("INSERT INTO unfinished VALUES (?1)", [name])
+        .execute("INSERT INTO unfinished VALUES (?1, ?2)", [name, version])
         .unwrap();
     for link in ["bin", "opt"].map(|folder| computer.root.join(folder).join(name)) {
         let _ = std::fs::remove_file(link);
@@ -488,11 +489,11 @@ fn forget_downloads(computer: &Computer) {
 async fn a_failed_download_after_an_install_with_no_links() {
     let computer = Computer::new(&[package("hello", "1.0")]).await;
     computer.ok(&["install", "hello"]);
-    unfinish(&computer, "hello");
+    unfinish(&computer, "hello", "1.0");
     forget_downloads(&computer);
 
     computer.serve(&[package("hello", "1.0").broken()]).await;
-    assert_eq!(computer.rubrew(&["install", "hello"]).code, Some(1));
+    computer.rubrew(&["install", "hello"]).ends(1);
 
     computer.serve(&[package("hello", "1.0")]).await;
     hello_works(&computer);
@@ -510,7 +511,9 @@ fn half_a_copy(computer: &Computer, name: &str, version: &str) -> PathBuf {
 async fn half_a_new_version_beside_an_old_record() {
     let computer = Computer::new(&[package("hello", "1.0")]).await;
     computer.ok(&["install", "hello"]);
-    unfinish(&computer, "hello");
+    for version in ["1.0", "2.0"] {
+        unfinish(&computer, "hello", version);
+    }
     half_a_copy(&computer, "hello", "2.0");
     computer.serve(&[package("hello", "2.0")]).await;
     computer.age_list();
@@ -527,7 +530,7 @@ async fn half_a_new_version_beside_an_old_record() {
 async fn half_an_old_version_when_a_new_one_is_out() {
     let computer = Computer::new(&[package("hello", "2.0")]).await;
     computer.ok(&["list"]);
-    unfinish(&computer, "hello");
+    unfinish(&computer, "hello", "1.0");
     half_a_copy(&computer, "hello", "1.0");
 
     computer.ok(&["install", "hello"]);
@@ -584,6 +587,61 @@ async fn a_folder_that_rubrew_does_not_know() {
     assert!(later.join("README").exists());
 }
 
+/// The folder is no part of any change, so no change deletes it.
+#[tokio::test]
+async fn an_unknown_version_beside_a_failed_install_and_a_remove() {
+    let hello = package("hello", "1.0");
+    let two = package("two", "1.0");
+    let computer = Computer::new(&[hello.clone().broken(), two.clone()]).await;
+    computer.ok(&["install", "two"]);
+    let unknown = half_a_copy(&computer, "hello", "0.9").join("README");
+    for _ in 0..2 {
+        computer.rubrew(&["install", "hello"]).ends(1);
+        assert!(unknown.exists(), "a failed install deleted it");
+    }
+
+    computer.serve(&[hello, two]).await;
+    for _ in 0..2 {
+        computer.ok(&["install", "hello"]);
+        assert!(unknown.exists(), "an install deleted it");
+        assert_eq!(computer.program("hello").unwrap(), "hello 1.0");
+        computer.ok(&["remove", "hello"]);
+        assert_eq!(computer.kegs("hello"), ["0.9"]);
+    }
+}
+
+/// The same for a folder of the version that the install wants.
+#[tokio::test]
+async fn an_unknown_folder_of_the_same_version_beside_a_failed_install() {
+    let two = package("two", "1.0");
+    let computer = Computer::new(&[package("hello", "1.0").broken(), two]).await;
+    computer.ok(&["install", "two"]);
+    let unknown = half_a_copy(&computer, "hello", "1.0").join("README");
+    for _ in 0..2 {
+        computer.rubrew(&["install", "hello"]).ends(1);
+        assert!(unknown.exists(), "a failed install deleted it");
+    }
+}
+
+/// With the last record gone, nothing shows that the database is the right one.
+#[tokio::test]
+async fn an_unknown_version_after_the_last_remove() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["install", "hello"]);
+    half_a_copy(&computer, "hello", "0.9");
+    computer.ok(&["remove", "hello"]);
+    for args in [&["list"][..], &["install", "hello"], &["upgrade"]] {
+        let run = computer.rubrew(args);
+        run.ends(1);
+        assert!(
+            run.err.contains("Packages on the disk: 1, in"),
+            "{}",
+            run.err
+        );
+    }
+    assert_eq!(computer.kegs("hello"), ["0.9"]);
+}
+
 /// Each command stops at a damaged database, also with no package on the disk.
 /// `damage` gets the path of the database.
 async fn stops_with_no_packages(damage: impl Fn(&Path)) {
@@ -608,7 +666,8 @@ async fn stops_with_no_packages(damage: impl Fn(&Path)) {
                 file.display()
             )
         );
-        assert_eq!((run.code, run.out.as_str()), (Some(1), ""));
+        run.ends(1);
+        assert_eq!(run.out, "");
         assert!(before == snapshot(&computer.root), "{args:?} made a change");
     }
 
@@ -670,5 +729,6 @@ async fn no_packages_and_no_damage() {
     std::thread::sleep(Duration::from_secs(1));
     drop(hold);
     let run: Run = list.wait_with_output().unwrap().into();
-    assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+    run.ends(0);
+    assert_eq!(run.err, "");
 }
