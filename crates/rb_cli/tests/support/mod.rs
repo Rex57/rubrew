@@ -16,7 +16,7 @@ use tempfile::TempDir;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-/// One tag for each system that the tests run on.
+/// The builds of a normal package: one for each system that the tests run on.
 const TAGS: &[&str] = &[
     "arm64_tahoe",
     "arm64_sequoia",
@@ -37,6 +37,8 @@ pub struct Package {
     pub broken: bool,
     /// The list has only its source, no ready-made package.
     pub source_only: bool,
+    /// The systems that it has a build for.
+    pub builds: Vec<String>,
 }
 
 /// A package with one program, which prints its name and version.
@@ -48,6 +50,7 @@ pub fn package(name: &str, version: &str) -> Package {
         delay: Duration::ZERO,
         broken: false,
         source_only: false,
+        builds: TAGS.iter().map(|tag| tag.to_string()).collect(),
     }
 }
 
@@ -72,6 +75,11 @@ impl Package {
         self
     }
 
+    pub fn builds(mut self, tags: &[&str]) -> Self {
+        self.builds = tags.iter().map(|tag| tag.to_string()).collect();
+        self
+    }
+
     fn url_path(&self) -> String {
         format!("/bottles/{}-{}.tar.gz", self.name, self.version)
     }
@@ -92,11 +100,6 @@ impl Package {
     }
 
     fn entry(&self, server: &str) -> Value {
-        let build = json!({
-            "cellar": ":any_skip_relocation",
-            "url": format!("{server}{}", self.url_path()),
-            "sha256": sha256(&self.archive()),
-        });
         if self.source_only {
             return json!({
                 "name": self.name,
@@ -110,9 +113,19 @@ impl Package {
                 "ruby_source_path": "Formula/x.rb",
             });
         }
-        let files: serde_json::Map<String, Value> = TAGS
+        let digest = sha256(&self.archive());
+        let files: serde_json::Map<String, Value> = self
+            .builds
             .iter()
-            .map(|tag| (tag.to_string(), build.clone()))
+            .map(|tag| {
+                let build = json!({
+                    "cellar": ":any_skip_relocation",
+                    // The same file for each system. The tag shows which one was chosen.
+                    "url": format!("{server}{}?{tag}", self.url_path()),
+                    "sha256": digest,
+                });
+                (tag.clone(), build)
+            })
             .collect();
         json!({
             "name": self.name,

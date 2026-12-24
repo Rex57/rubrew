@@ -62,7 +62,13 @@ pub fn default_homebrew_prefix() -> &'static str {
     }
 }
 
-const MACOS_CODENAMES_NEWEST_FIRST: &[&str] = &["tahoe", "sequoia", "sonoma", "ventura"];
+const MACOS_NEWEST_FIRST: &[(u32, &str)] = &[
+    (27, "golden_gate"),
+    (26, "tahoe"),
+    (15, "sequoia"),
+    (14, "sonoma"),
+    (13, "ventura"),
+];
 
 #[cfg(any(target_os = "linux", test))]
 fn preferred_linux_bottle_tags_for_arch(arch: &str) -> &'static [&'static str] {
@@ -102,28 +108,13 @@ pub fn macos_major_version() -> Option<u32> {
     })
 }
 
-fn codename_for_major(major: u32) -> Option<&'static str> {
-    match major {
-        26 => Some("tahoe"),
-        15 => Some("sequoia"),
-        14 => Some("sonoma"),
-        13 => Some("ventura"),
-        _ => None,
-    }
-}
-
+/// The macOS releases whose bottles run on `major_version`, newest first.
 pub fn compatible_codenames(major_version: Option<u32>) -> Vec<&'static str> {
-    let Some(major) = major_version else {
-        return MACOS_CODENAMES_NEWEST_FIRST.to_vec();
-    };
-
-    let Some(pos) = codename_for_major(major)
-        .and_then(|c| MACOS_CODENAMES_NEWEST_FIRST.iter().position(|&t| t == c))
-    else {
-        return MACOS_CODENAMES_NEWEST_FIRST.to_vec();
-    };
-
-    MACOS_CODENAMES_NEWEST_FIRST[pos..].to_vec()
+    MACOS_NEWEST_FIRST
+        .iter()
+        .filter(|(major, _)| major_version.is_none_or(|running| *major <= running))
+        .map(|(_, codename)| *codename)
+        .collect()
 }
 
 pub fn select_bottle(formula: &Formula) -> Result<SelectedBottle, Error> {
@@ -458,13 +449,19 @@ mod tests {
     #[test]
     fn compatible_codenames_unknown_version_returns_all() {
         let codenames = compatible_codenames(Some(99));
-        assert_eq!(codenames, vec!["tahoe", "sequoia", "sonoma", "ventura"]);
+        assert_eq!(
+            codenames,
+            vec!["golden_gate", "tahoe", "sequoia", "sonoma", "ventura"]
+        );
     }
 
     #[test]
     fn compatible_codenames_none_returns_all() {
         let codenames = compatible_codenames(None);
-        assert_eq!(codenames, vec!["tahoe", "sequoia", "sonoma", "ventura"]);
+        assert_eq!(
+            codenames,
+            vec!["golden_gate", "tahoe", "sequoia", "sonoma", "ventura"]
+        );
     }
 
     #[test]
