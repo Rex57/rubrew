@@ -1,0 +1,399 @@
+//! A lost or damaged package database: RuBrew stops and deletes nothing.
+
+mod support;
+
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, TransactionBehavior};
+use support::{Computer, Package, Run, names_in, package, snapshot};
+use zb_core::Error;
+use zb_io::{Installer, create_signed_installer};
+
+fn database(computer: &Computer) -> PathBuf {
+    computer.root.join("db/zb.sqlite3")
+}
+
+/// A computer with hello and two. The server also has three, and newer versions.
+async fn with_two_packages() -> Computer {
+    let computer = Computer::new(&[package("hello", "1.0"), package("two", "1.0")]).await;
+    computer.ok(&["install", "hello", "two"]);
+    computer
+        .serve(&["hello", "two", "three"].map(|name| package(name, "2.0")))
+        .await;
+    computer.age_list();
+    computer
+}
+
+fn is_the_stop(computer: &Computer, run: &Run) {
+    let cellar = computer.root.join("Cellar");
+    assert_eq!(
+        run.err,
+        format!(
+            "RuBrew stopped: its package database is missing or damaged. It changed nothing and \
+             deleted nothing.\nPackages on the disk: 2, in {}\n",
+            cellar.display()
+        )
+    );
+    assert_eq!(run.out, "");
+    assert_eq!(run.code, Some(1));
+}
+
+/// `damage` gets the path of the database. Then each command must stop, and
+/// each route of the engine too.
+async fn stops(damage: impl Fn(&Path)) {
+    let computer = with_two_packages().await;
+    let mut engine = open_engine(&computer).unwrap();
+    let report = engine.doctor().unwrap();
+    damage(&database(&computer));
+    let before = snapshot(&computer.root);
+    let same = |what: &str| assert!(before == snapshot(&computer.root), "{what} made a change");
+
+    for args in [
+        &["list"][..],
+        &["install", "three"],
+        &["install", "hello"],
+        &["upgrade"],
+        &["upgrade", "hello"],
+        &["remove", "hello"],
+    ] {
+        is_the_stop(&computer, &computer.rubrew(args));
+        same(&args.join(" "));
+    }
+
+    // The engine was open before the damage: the check comes after the lock.
+    fn lost<T>(result: Result<T, Error>) {
+        assert!(matches!(
+            result,
+            Err(Error::LostDatabase { packages: 2, .. })
+        ));
+    }
+    lost(engine.gc());
+    lost(engine.repair_until_healthy(report));
+    lost(engine.post_install("hello").await);
+    lost(engine.uninstall("hello"));
+    lost(engine.upgrade("hello", false, true, None).await);
+    lost(engine.install(&["three".into()], true).await);
+    lost(engine.install_casks(&["cask:app".into()], true).await);
+    lost(open_engine(&computer));
+    same("the engine");
+    assert!(computer.requests().await.is_empty());
+
+    // The stored list is also damaged: it stays as it is.
+    let list = computer.root.join("cache/signed-list.sqlite");
+    std::fs::write(list, "no database ".repeat(1000)).unwrap();
+    let before = snapshot(&computer.root);
+    for args in [
+        &["list"][..],
+        &["install", "three"],
+        &["upgrade"],
+        &["remove", "hello"],
+    ] {
+        is_the_stop(&computer, &computer.rubrew(args));
+        assert!(before == snapshot(&computer.root), "{args:?} made a change");
+    }
+}
+
+fn open_engine(computer: &Computer) -> Result<Installer, Error> {
+    let server = format!("{}/api/formula", computer.server.uri());
+    create_signed_installer(&computer.root, &computer.root, 4, Some(server), "test")
+}
+
+#[tokio::test]
+async fn the_file_is_missing() {
+    stops(|file| std::fs::remove_file(file).unwrap()).await;
+}
+
+#[tokio::test]
+async fn the_folder_of_the_file_is_missing() {
+    stops(|file| std::fs::remove_dir_all(file.parent().unwrap()).unwrap()).await;
+}
+
+#[tokio::test]
+async fn the_file_is_empty() {
+    stops(|file| std::fs::write(file, "").unwrap()).await;
+}
+
+#[tokio::test]
+async fn the_file_is_text() {
+    stops(|file| std::fs::write(file, "no database ".repeat(1000)).unwrap()).await;
+}
+
+#[tokio::test]
+async fn the_second_half_is_cut_off() {
+    stops(|file| {
+        let bytes = std::fs::read(file).unwrap();
+        std::fs::write(file, &bytes[..bytes.len() / 2]).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_second_half_is_zeros() {
+    stops(|file| {
+        let mut bytes = std::fs::read(file).unwrap();
+        let half = bytes.len() / 2;
+        bytes[half..].fill(0);
+        std::fs::write(file, bytes).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_folder_is_in_its_place() {
+    stops(|file| {
+        std::fs::remove_file(file).unwrap();
+        std::fs::create_dir(file).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_link_to_a_file_that_is_gone_is_in_its_place() {
+    stops(|file| {
+        std::fs::remove_file(file).unwrap();
+        symlink(file.with_file_name("gone"), file).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_fresh_database_is_in_its_place() {
+    let other = Computer::new(&[]).await;
+    other.ok(&["list"]);
+    stops(|file| {
+        std::fs::copy(database(&other), file).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_with_no_table_is_in_its_place() {
+    stops(|file| {
+        std::fs::remove_file(file).unwrap();
+        Connection::open(file)
+            .unwrap()
+            .execute_batch("CREATE TABLE other (name TEXT)")
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_records_are_gone() {
+    stops(|file| {
+        Connection::open(file)
+            .unwrap()
+            .execute_batch("DELETE FROM installed_kegs")
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_database_is_lost_while_a_command_waits() {
+    let computer = with_two_packages().await;
+    let slow = package("slow", "1.0").delay(Duration::from_secs(20));
+    computer
+        .serve(&[slow.clone(), package("three", "1.0")])
+        .await;
+    let mut first = start(&computer, &["install", "slow"]);
+    computer.wait_for_download(&slow).await;
+    let second = start(&computer, &["install", "three"]);
+    std::thread::sleep(Duration::from_millis(700));
+
+    std::fs::remove_file(database(&computer)).unwrap();
+    first.kill().unwrap();
+    first.wait().unwrap();
+
+    let second: Run = second.wait_with_output().unwrap().into();
+    let (waits, stop) = second.err.split_once('\n').unwrap();
+    assert!(waits.starts_with("Another RuBrew command"), "{waits}");
+    let stop = Run {
+        err: stop.into(),
+        ..second
+    };
+    is_the_stop(&computer, &stop);
+    assert!(!database(&computer).exists());
+    assert_eq!(names_in(&computer.root.join("Cellar")), ["hello", "two"]);
+}
+
+// Not damage: the work goes on.
+
+fn start(computer: &Computer, args: &[&str]) -> std::process::Child {
+    computer
+        .command(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Start the first install in a folder, and kill it hard when `ready`.
+fn kill_first_install(computer: &Computer, args: &[&str], ready: impl Fn() -> bool) {
+    let mut child = start(computer, args);
+    let begin = Instant::now();
+    while !ready() {
+        assert!(begin.elapsed() < Duration::from_secs(20), "not ready");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+fn hello_works(computer: &Computer) {
+    computer.ok(&["list"]);
+    computer.ok(&["install", "hello"]);
+    assert_eq!(computer.program("hello").unwrap(), "hello 1.0");
+    assert_eq!(computer.ok(&["list"]).out, "hello 1.0\n");
+    computer.ok(&["remove", "hello"]);
+    assert!(names_in(&computer.root.join("Cellar")).is_empty());
+}
+
+#[tokio::test]
+async fn a_first_install_killed_after_the_download() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    kill_first_install(&computer, &["install", "hello"], || {
+        !names_in(&computer.root.join("cache/blobs")).is_empty()
+    });
+    hello_works(&computer);
+}
+
+/// Another package installs after the kill, or the same one does.
+#[tokio::test]
+async fn a_first_install_killed_after_the_package_folder() {
+    let hello = package("hello", "1.0").delay(Duration::from_secs(1));
+    let computer = Computer::new(&[hello.clone(), package("two", "1.0")]).await;
+    let keg = computer.root.join("Cellar/hello/1.0");
+    let kill = || {
+        // Holds the install before its record: the folder is there.
+        let mut child = start(&computer, &["install", "hello"]);
+        let notes = "SELECT COUNT(*) FROM unfinished";
+        let begin = Instant::now();
+        let mut database = loop {
+            assert!(begin.elapsed() < Duration::from_secs(20), "no note");
+            if let Ok(database) = Connection::open(database(&computer))
+                && database.query_row(notes, [], |row| row.get(0)) == Ok(1)
+            {
+                break database;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // A reader: the install can write its record, but not commit it.
+        let hold = database.transaction().unwrap();
+        hold.query_row(notes, [], |row| row.get::<_, i64>(0))
+            .unwrap();
+        while !keg.exists() {
+            assert!(begin.elapsed() < Duration::from_secs(20), "no folder");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        drop(hold);
+        assert_eq!(computer.ok(&["list"]).out, "No packages are installed.\n");
+        assert!(keg.exists());
+    };
+
+    kill();
+    computer.ok(&["install", "two"]);
+    computer.ok(&["remove", "two"]);
+    // The copy of the folder stopped in the middle.
+    std::fs::remove_dir_all(keg.join("bin")).unwrap();
+    hello_works(&computer);
+}
+
+#[tokio::test]
+async fn a_first_install_killed_after_the_record() {
+    let slow = package("slow", "1.0").delay(Duration::from_secs(20));
+    let computer = Computer::new(&[package("hello", "1.0"), slow]).await;
+    kill_first_install(&computer, &["install", "hello", "slow"], || {
+        computer.ok(&["list"]).out == "hello 1.0\n"
+    });
+    // The worst moment is before the links, and a test cannot stop it there.
+    let links = ["bin/hello", "opt/hello"].map(|link| computer.root.join(link));
+    for link in &links {
+        let _ = std::fs::remove_file(link);
+    }
+    hello_works(&computer);
+}
+
+#[tokio::test]
+async fn a_first_install_in_an_empty_folder() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    std::fs::create_dir(&computer.root).unwrap();
+    hello_works(&computer);
+    // Also after the last package is removed.
+    hello_works(&computer);
+}
+
+#[tokio::test]
+async fn a_last_remove_that_stopped_in_the_middle() {
+    let computer = Computer::new(&[package("hello", "1.0"), package("two", "1.0")]).await;
+    computer.ok(&["install", "hello"]);
+    let bin = computer.root.join("Cellar/hello/1.0/bin");
+    let set_mode = |mode| {
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o555);
+    assert_eq!(computer.rubrew(&["remove", "hello"]).code, Some(1));
+    set_mode(0o755);
+    assert!(bin.join("hello").exists());
+
+    assert_eq!(computer.ok(&["list"]).out, "No packages are installed.\n");
+    computer.ok(&["install", "two"]);
+    computer.ok(&["remove", "two"]);
+    hello_works(&computer);
+}
+
+#[tokio::test]
+async fn a_database_from_before_the_check() {
+    let packages: [Package; 2] = [package("hello", "1.0"), package("two", "1.0")];
+    let computer = Computer::new(&packages).await;
+    computer.ok(&["install", "hello"]);
+    let old = || {
+        Connection::open(database(&computer))
+            .unwrap()
+            .execute_batch("DROP TABLE unfinished")
+            .unwrap();
+    };
+
+    old();
+    assert_eq!(computer.ok(&["list"]).out, "hello 1.0\n");
+    old();
+    computer.ok(&["install", "two"]);
+    old();
+    assert_eq!(computer.ok(&["upgrade"]).out, "Everything is up to date.\n");
+    old();
+    computer.ok(&["remove", "hello"]);
+    assert_eq!(computer.ok(&["list"]).out, "two 1.0\n");
+}
+
+#[tokio::test]
+async fn a_database_that_is_locked_is_not_damaged() {
+    let computer = with_two_packages().await;
+    let mut other = Connection::open(database(&computer)).unwrap();
+    let hold = other
+        .transaction_with_behavior(TransactionBehavior::Exclusive)
+        .unwrap();
+    let list = start(&computer, &["list"]);
+    let remove = start(&computer, &["remove", "two"]);
+    std::thread::sleep(Duration::from_secs(1));
+    drop(hold);
+    for child in [list, remove] {
+        let run: Run = child.wait_with_output().unwrap().into();
+        assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+    }
+    assert_eq!(computer.ok(&["list"]).out, "hello 1.0\n");
+
+    // Longer than RuBrew waits: it stops, and says what it is.
+    let hold = other
+        .transaction_with_behavior(TransactionBehavior::Exclusive)
+        .unwrap();
+    let run = computer.rubrew(&["list"]);
+    drop(hold);
+    assert_eq!(run.code, Some(1));
+    assert!(run.err.contains("locked"), "{}", run.err);
+    assert!(!run.err.contains("damaged"), "{}", run.err);
+}

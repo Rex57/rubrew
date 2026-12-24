@@ -28,12 +28,13 @@ use crate::storage::blob::BlobCache;
 use crate::storage::db::Database;
 use crate::storage::store::Store;
 
-use zb_core::{ConcurrencyLimits, Error, Formula, InstallMethod};
+use zb_core::{ConcurrencyLimits, Error, Formula, InstallMethod, formula_token};
 
 use bottle::{BottleJob, dependency_cellar_path, prepare_bottle, stream_into_store};
 
 const MAX_CORRUPTION_RETRIES: usize = 3;
 const SOURCE_KEY_PREFIX: &str = "source:";
+const SIGNED_LIST: &str = "signed-list.sqlite";
 
 /// The right to change files and records: no other program has one for the
 /// same root. Only [`Installer::change_permit`] gives it, and dropping it
@@ -181,6 +182,17 @@ impl Installer {
                 return Err(Error::store("failed to acquire install lock")(e));
             }
         }
+        // The program that had the lock may have changed or lost these files.
+        // The database comes first: without it the stored list stays as it is.
+        if let Some(path) = self.db.file().map(Path::to_path_buf) {
+            Database::check(&path, &self.cellar)?;
+            self.db = Database::open(&path)?;
+        }
+        if self.api_client.is_signed() {
+            let cache = open_or_replace_api_cache(&self.cache_dir.join(SIGNED_LIST))
+                .map_err(Error::store("failed to open API cache"))?;
+            self.api_client.set_cache(cache);
+        }
         let lock_file = Arc::new(lock_file);
         self.permit = Arc::downgrade(&lock_file);
         Ok(ChangePermit(lock_file))
@@ -231,6 +243,16 @@ impl Installer {
 
         if bottle_items.is_empty() && source_items.is_empty() {
             return Ok(ExecuteResult::default());
+        }
+
+        for item in bottle_items.iter().chain(&source_items) {
+            let name = &item.install_name;
+            self.db.note_unfinished(name)?;
+            if self.db.get_installed(name).is_none() {
+                // From an install that stopped in the middle: it can be half a copy.
+                self.cellar
+                    .remove_keg(formula_token(name), &item.formula.effective_version())?;
+            }
         }
 
         let mut installed = 0usize;
@@ -346,6 +368,9 @@ impl Installer {
             }
         }
 
+        for name in positions.keys() {
+            self.db.note_finished(name)?;
+        }
         finished.sort_by_key(|item| positions.get(&item.install_name).copied());
         let mut notices = Vec::new();
         let mut post_install_failures = Vec::new();
@@ -524,16 +549,23 @@ fn open_installer(
         })?;
     }
 
+    // Use prefix/Cellar so bottles' hardcoded rpaths work
+    let cellar =
+        Cellar::new_at(prefix.join("Cellar")).map_err(Error::store("failed to create cellar"))?;
+    // Before the rest is made or repaired: a lost database must change nothing.
+    let db_path = root.join("db/zb.sqlite3");
+    Database::check(&db_path, &cellar)?;
     fs::create_dir_all(root.join("db")).map_err(Error::store("failed to create db directory"))?;
+    let db = Database::open(&db_path)?;
 
     fs::create_dir_all(root.join("cache"))
         .map_err(Error::store("failed to create cache directory"))?;
 
     // A file of its own: other programs fill api-cache.sqlite with no check.
-    let api_cache_path = root.join(if api_client.is_signed() {
-        "cache/signed-list.sqlite"
+    let api_cache_path = root.join("cache").join(if api_client.is_signed() {
+        SIGNED_LIST
     } else {
-        "cache/api-cache.sqlite"
+        "api-cache.sqlite"
     });
     let locks_dir = root.join("locks");
     fs::create_dir_all(&locks_dir).map_err(Error::store("failed to create locks directory"))?;
@@ -545,11 +577,7 @@ fn open_installer(
     let blob_cache =
         BlobCache::new(&root.join("cache")).map_err(Error::store("failed to create blob cache"))?;
     let store = Store::new(root).map_err(Error::store("failed to create store"))?;
-    // Use prefix/Cellar so bottles' hardcoded rpaths work
-    let cellar =
-        Cellar::new_at(prefix.join("Cellar")).map_err(Error::store("failed to create cellar"))?;
     let linker = Linker::new(prefix).map_err(Error::store("failed to create linker"))?;
-    let db = Database::open(&root.join("db/zb.sqlite3"))?;
 
     let parallel_downloader = ParallelDownloader::with_downloader(
         Downloader::with_user_agent(blob_cache, user_agent),
@@ -570,25 +598,28 @@ fn open_installer(
     })
 }
 
-/// Open the cache, with a new file in the place of a damaged one. Another
-/// program that changes something may use the file: then it stays, and this
-/// installer works without it.
+/// Open the cache. A damaged one gets a new file in its place, but not while
+/// another program changes something: that one may use the file. This installer
+/// then works without it until it has the permit.
 fn open_api_cache(path: &Path, locks_dir: &Path) -> Result<ApiCache, rusqlite::Error> {
-    let damaged =
-        |opened: &Result<ApiCache, rusqlite::Error>| opened.as_ref().is_err_and(cache::is_damage);
-    let mut opened = ApiCache::open(path);
-    if damaged(&opened) {
-        let lock = File::create(locks_dir.join("install.lock"));
-        if !lock.as_ref().is_ok_and(|lock| lock.try_lock().is_ok()) {
-            return ApiCache::in_memory();
+    match ApiCache::open(path) {
+        Err(e) if cache::is_damage(&e) => {
+            let lock = File::create(locks_dir.join("install.lock"));
+            if !lock.as_ref().is_ok_and(|lock| lock.try_lock().is_ok()) {
+                return ApiCache::in_memory();
+            }
+            open_or_replace_api_cache(path)
         }
-        // The program that had the lock may have made a new one.
-        opened = ApiCache::open(path);
-        if damaged(&opened) && cache::remove_file(path).is_ok() {
-            opened = ApiCache::open(path);
-        }
+        opened => opened,
     }
-    opened
+}
+
+/// Only for a caller that has the lock.
+fn open_or_replace_api_cache(path: &Path) -> Result<ApiCache, rusqlite::Error> {
+    match ApiCache::open(path) {
+        Err(e) if cache::is_damage(&e) && cache::remove_file(path).is_ok() => ApiCache::open(path),
+        opened => opened,
+    }
 }
 
 #[cfg(test)]

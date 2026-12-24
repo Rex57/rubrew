@@ -237,6 +237,14 @@ impl ApiClient {
         self
     }
 
+    /// Use another cache from now on, and forget what came from the old one.
+    pub(crate) fn set_cache(&mut self, cache: ApiCache) {
+        self.cache = Some(cache);
+        self.index_usable = OnceCell::new();
+        self.signed_list = OnceCell::new();
+        self.formula_candidates = RwLock::new(None);
+    }
+
     /// Clear all cached API responses. Returns the number removed.
     pub fn clear_cache(&self) -> Result<usize, Error> {
         match &self.cache {

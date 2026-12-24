@@ -1,6 +1,7 @@
 //! A fake Homebrew server, and the real `rubrew` program in a folder of its own.
 #![allow(dead_code)] // each test file uses a part of it
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -321,4 +322,23 @@ pub fn names_in(folder: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Each file, folder and link in `folder`, with what is in it.
+pub fn snapshot(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut all = BTreeMap::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let content = if path.is_symlink() {
+            let target = std::fs::read_link(&path).unwrap();
+            target.into_os_string().into_encoded_bytes()
+        } else if path.is_dir() {
+            all.append(&mut snapshot(&path));
+            Vec::new()
+        } else {
+            std::fs::read(&path).unwrap()
+        };
+        all.insert(path, content);
+    }
+    all
 }

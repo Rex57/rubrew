@@ -1,8 +1,13 @@
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 
-use zb_core::Error;
+use zb_core::{Error, formula_token};
+
+use crate::cellar::materialize::Cellar;
+use crate::network::cache::is_damage;
 
 pub struct Database {
     conn: Connection,
@@ -39,6 +44,74 @@ impl Database {
         Ok(Self { conn })
     }
 
+    /// Stop when packages are on the disk and the database at `path` is not
+    /// the one that knows them: a new one in its place would make each package
+    /// look like waste. For use before `open`; it changes nothing.
+    pub(crate) fn check(path: &Path, cellar: &Cellar) -> Result<(), Error> {
+        // The folders first: a package has a record or a note before its
+        // folder is there, and as long as it is there.
+        let packages: BTreeSet<String> = cellar
+            .list_kegs()?
+            .into_iter()
+            .map(|keg| keg.name)
+            .collect();
+        if !packages.is_empty() && !Self::knows(path, &packages)? {
+            return Err(Error::LostDatabase {
+                packages: packages.len(),
+                cellar: cellar.dir().to_path_buf(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether `path` is a healthy database with records, or with a note for
+    /// each of `packages` (a first install that stopped in the middle).
+    fn knows(path: &Path, packages: &BTreeSet<String>) -> Result<bool, Error> {
+        match path.metadata() {
+            Ok(file) if file.is_file() && file.len() > 0 => {}
+            Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return Err(Error::store("failed to read the package database")(e));
+            }
+            _ => return Ok(false),
+        }
+        let read = || {
+            // Without the flag that makes a new file.
+            let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            let conn = Connection::open_with_flags(path, flags)?;
+            let health: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+            if health != "ok" {
+                return Ok(false);
+            }
+            let has_records = "SELECT EXISTS (SELECT 1 FROM installed_kegs)";
+            if conn.query_row(has_records, [], |row| row.get(0))? {
+                return Ok(true);
+            }
+            let mut notes =
+                conn.prepare("SELECT EXISTS (SELECT 1 FROM unfinished WHERE name = ?1)")?;
+            for name in packages {
+                if !notes.query_row(params![name], |row| row.get(0))? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        read().or_else(|e: rusqlite::Error| {
+            // Unknown: a table is not there.
+            if is_damage(&e) || e.sqlite_error_code() == Some(ErrorCode::Unknown) {
+                return Ok(false);
+            }
+            Err(Error::store("failed to check the package database")(e))
+        })
+    }
+
+    /// The file of the database, if it is in one.
+    pub(crate) fn file(&self) -> Option<&Path> {
+        self.conn
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(Path::new)
+    }
+
     pub fn in_memory() -> Result<Self, Error> {
         let conn =
             Connection::open_in_memory().map_err(Error::store("failed to open in-memory db"))?;
@@ -72,6 +145,12 @@ impl Database {
                 ),
             });
         }
+
+        // Not a version of its own: zerobrew does not know it, and need not.
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS unfinished (name TEXT PRIMARY KEY)")
+            .map_err(Error::store(
+                "failed to create the table of unfinished packages",
+            ))?;
 
         if current_version == Self::SCHEMA_VERSION {
             return Ok(());
@@ -172,6 +251,34 @@ impl Database {
             .map_err(Error::store("failed to collect results"))?;
 
         Ok(kegs)
+    }
+
+    /// Note, before its folder is there, that a package can be on the disk
+    /// with no record or no links.
+    pub(crate) fn note_unfinished(&self, name: &str) -> Result<(), Error> {
+        note_unfinished(&self.conn, name)
+    }
+
+    /// Drop the note of a package that has its record.
+    pub(crate) fn note_finished(&self, name: &str) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "DELETE FROM unfinished WHERE name = ?1
+                 AND EXISTS (SELECT 1 FROM installed_kegs WHERE name = ?2)",
+                params![formula_token(name), name],
+            )
+            .map_err(Error::store("failed to note a finished package"))?;
+        Ok(())
+    }
+
+    pub(crate) fn is_unfinished(&self, name: &str) -> bool {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM unfinished WHERE name = ?1)",
+                params![formula_token(name)],
+                |row| row.get(0),
+            )
+            .unwrap_or(false)
     }
 
     pub fn get_store_refcount(&self, store_key: &str) -> i64 {
@@ -313,6 +420,15 @@ impl Database {
     }
 }
 
+fn note_unfinished(conn: &Connection, name: &str) -> Result<(), Error> {
+    conn.execute(
+        "INSERT OR IGNORE INTO unfinished VALUES (?1)",
+        params![formula_token(name)],
+    )
+    .map_err(Error::store("failed to note an unfinished package"))?;
+    Ok(())
+}
+
 pub struct InstallTransaction<'a> {
     tx: Transaction<'a>,
 }
@@ -400,6 +516,9 @@ impl<'a> InstallTransaction<'a> {
                 |row| row.get(0),
             )
             .ok();
+
+        // Its folder goes after this record.
+        note_unfinished(&self.tx, name)?;
 
         // Remove installed keg record
         self.tx

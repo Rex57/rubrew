@@ -188,6 +188,7 @@ impl Installer {
             )
             .await?;
 
+        self.db.note_unfinished(&cask.install_name)?;
         let keg_path = self.cellar.keg_path(&cask.install_name, &cask.version);
         let mut cleanup = FailedInstallGuard::new(
             &self.linker,
@@ -227,7 +228,7 @@ impl Installer {
         tx.commit()?;
 
         cleanup.disarm();
-        Ok(())
+        self.db.note_finished(&cask.install_name)
     }
 }
 

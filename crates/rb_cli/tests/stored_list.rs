@@ -2,12 +2,13 @@
 
 mod support;
 
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
-use support::{Computer, Package, TEST_KEY_ID, names_in, package, protected, sign, test_key};
+use support::{Computer, Package, Run, TEST_KEY_ID, names_in, package, protected, sign, test_key};
 
 const DAMAGED: &str = "RuBrew's copy of the package list was damaged. RuBrew removed it. \
                        Run the command again.\n";
@@ -124,6 +125,86 @@ async fn a_damaged_list_is_not_deleted_while_another_command_runs() {
     install.kill().unwrap();
     install.wait().unwrap();
     computer.ok(&["list"]);
+    assert!(
+        std::fs::read(stored(&computer))
+            .unwrap()
+            .starts_with(b"SQLite")
+    );
+}
+
+/// A second command waits for the permit while `change` works on the stored
+/// list. Gives what that command said after it waited.
+async fn after_a_wait(computer: &Computer, args: &[&str], change: impl Fn(&Computer)) -> Run {
+    let lock = std::fs::File::create(computer.root.join("locks/install.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut second = computer
+        .command(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut waits = String::new();
+    BufReader::with_capacity(1, second.stderr.as_mut().unwrap())
+        .read_line(&mut waits)
+        .unwrap();
+    assert!(waits.starts_with("Another RuBrew command"), "{waits}");
+    change(computer);
+    drop(lock);
+    second.wait_with_output().unwrap().into()
+}
+
+#[tokio::test]
+async fn a_command_that_waited_uses_the_list_that_is_there_then() {
+    let computer = with_hello().await;
+    let good = std::fs::read(stored(&computer)).unwrap();
+    // What the second command opens has zeros, and is old.
+    computer.age_list();
+    let mut bytes = std::fs::read(stored(&computer)).unwrap();
+    let page = 2 * 4096;
+    bytes[page..].fill(0);
+    std::fs::write(stored(&computer), bytes).unwrap();
+
+    let run = after_a_wait(&computer, &["install", "two"], |computer| {
+        std::fs::remove_file(stored(computer)).unwrap();
+        std::fs::write(stored(computer), &good).unwrap();
+    })
+    .await;
+
+    assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+    assert_eq!(computer.program("two").unwrap(), "two 1.0");
+    assert!(good == std::fs::read(stored(&computer)).unwrap());
+}
+
+#[tokio::test]
+async fn a_list_that_is_damaged_during_a_wait_is_replaced() {
+    let computer = with_hello().await;
+    computer.age_list();
+    let run = after_a_wait(&computer, &["install", "two"], |computer| {
+        std::fs::remove_file(stored(computer)).unwrap();
+        std::fs::write(stored(computer), "no database ".repeat(1000)).unwrap();
+    })
+    .await;
+    assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+
+    // Damage that shows only when the list is used.
+    computer.age_list();
+    let run = after_a_wait(&computer, &["upgrade"], |computer| {
+        let mut bytes = std::fs::read(stored(computer)).unwrap();
+        bytes[2 * 4096..].fill(0);
+        std::fs::remove_file(stored(computer)).unwrap();
+        std::fs::write(stored(computer), bytes).unwrap();
+    })
+    .await;
+    assert_eq!((run.code, run.err.as_str()), (Some(1), DAMAGED));
+    assert_eq!(computer.ok(&["upgrade"]).err, "");
+}
+
+#[tokio::test]
+async fn a_list_that_was_damaged_before_a_wait_is_replaced_after_it() {
+    let computer = with_hello().await;
+    std::fs::write(stored(&computer), "no database ".repeat(1000)).unwrap();
+    let run = after_a_wait(&computer, &["install", "two"], |_| {}).await;
+    assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
     assert!(
         std::fs::read(stored(&computer))
             .unwrap()

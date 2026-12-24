@@ -42,6 +42,12 @@ pub enum Error {
     BadSignature,
     /// The stored package list was damaged. It is deleted.
     DamagedList,
+    /// Packages are on the disk, and the database that knows them is missing
+    /// or damaged.
+    LostDatabase {
+        packages: usize,
+        cellar: PathBuf,
+    },
     DependencyCycle {
         cycle: Vec<String>,
     },
@@ -108,6 +114,11 @@ impl fmt::Display for Error {
             Error::UnsupportedCask { name } => write!(f, "'{name}' is not supported"),
             Error::BadSignature => write!(f, "the package list failed the signature check"),
             Error::DamagedList => write!(f, "the stored package list was damaged and is deleted"),
+            Error::LostDatabase { packages, cellar } => write!(
+                f,
+                "the package database is missing or damaged ({packages} packages in {})",
+                cellar.display()
+            ),
             Error::DependencyCycle { cycle } => {
                 let rendered = cycle.join(" -> ");
                 write!(f, "dependency cycle detected: {rendered}")

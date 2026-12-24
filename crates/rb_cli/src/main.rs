@@ -130,7 +130,14 @@ fn folder() -> Result<PathBuf, String> {
     if !root.is_absolute() {
         return Err("RUBREW_ROOT must be a full path, for example /opt/rubrew.".into());
     }
-    match fs::create_dir_all(root.join("db")) {
+    // `db` shows whether RuBrew can write there. With packages on the disk it is
+    // the engine that says that it is missing.
+    let folder = if root.join("Cellar").exists() {
+        root.clone()
+    } else {
+        root.join("db")
+    };
+    match fs::create_dir_all(folder) {
         Ok(()) => Ok(root),
         Err(e) if needs_sudo(&e) => {
             let quoted = shell_quote(&root);
@@ -210,7 +217,7 @@ async fn install(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
     for name in names {
         let name = installer.package_name(&short_name(name)).await?;
         match installer.get_installed(&name) {
-            Some(keg) if installer.keg_path(&name, &keg.version).exists() => {
+            Some(keg) if installer.has_installed_keg(&name) => {
                 say!("{name} {} is already installed.", keg.version);
             }
             _ => wanted.push(name),
@@ -378,6 +385,11 @@ fn sentence(problem: &str, error: &Error) -> String {
         Error::DamagedList => "RuBrew's copy of the package list was damaged. RuBrew removed \
                                it. Run the command again."
             .into(),
+        Error::LostDatabase { packages, cellar } => format!(
+            "RuBrew stopped: its package database is missing or damaged. It changed nothing \
+             and deleted nothing.\nPackages on the disk: {packages}, in {}",
+            cellar.display()
+        ),
         other => format!("{problem}: {other}"),
     }
 }

@@ -138,11 +138,13 @@ impl Installer {
     /// installing a package must never upgrade other packages as a side
     /// effect. Only the packages named on the command line are brought to
     /// their latest version. A record whose keg has gone missing doesn't
-    /// count, so the dependency is installed again.
-    fn has_installed_keg(&self, install_name: &str) -> bool {
+    /// count, so the dependency is installed again. Neither does an install
+    /// that stopped before its links were there.
+    pub fn has_installed_keg(&self, install_name: &str) -> bool {
         self.db.get_installed(install_name).is_some_and(|keg| {
             self.cellar
                 .has_keg(formula_token(install_name), &keg.version)
+                && !self.db.is_unfinished(install_name)
         })
     }
 

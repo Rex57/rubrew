@@ -69,9 +69,12 @@ impl Cellar {
                 continue;
             };
 
-            for version_entry in fs::read_dir(name_entry.path())
-                .map_err(Error::store("failed to read keg directory"))?
-            {
+            let versions = match fs::read_dir(name_entry.path()) {
+                // Another program removed the package since.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                versions => versions.map_err(Error::store("failed to read keg directory"))?,
+            };
+            for version_entry in versions {
                 let version_entry =
                     version_entry.map_err(Error::store("failed to read keg entry"))?;
                 let file_type = version_entry
