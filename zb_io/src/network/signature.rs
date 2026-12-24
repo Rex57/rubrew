@@ -29,14 +29,13 @@ struct Signature<'a> {
     protected: Cow<'a, str>,
     #[serde(borrow)]
     signature: Cow<'a, str>,
-    #[serde(borrow)]
-    header: KeyId<'a>,
+    /// Missing for a signature that is not for us, as is its key id.
+    header: Option<KeyId>,
 }
 
 #[derive(Deserialize)]
-struct KeyId<'a> {
-    #[serde(borrow)]
-    kid: Cow<'a, str>,
+struct KeyId {
+    kid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -63,9 +62,8 @@ pub(crate) fn open(file: &str) -> Result<(String, &'static str), Error> {
 }
 
 fn signed_by(signature: &Signature, payload: &str) -> Option<&'static str> {
-    let (kid, pem) = TRUSTED_KEYS
-        .iter()
-        .find(|(kid, _)| *kid == signature.header.kid)?;
+    let signer = signature.header.as_ref()?.kid.as_ref()?;
+    let (kid, pem) = TRUSTED_KEYS.iter().find(|(kid, _)| kid == signer)?;
     let header = decode(&signature.protected)?;
     let header: Protected = serde_json::from_slice(&header).ok()?;
     if header.alg != "PS512" || header.b64 {

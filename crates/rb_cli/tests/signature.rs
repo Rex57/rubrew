@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::RsaKeyPair;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::{Computer, Run, TEST_KEY_ID, names_in, package, protected, sign, test_key};
 
 const NO_LIST: &str = "Homebrew's package list failed the signature check, and there is no \
@@ -93,6 +93,46 @@ async fn each_kind_of_bad_signature_is_refused() {
         println!("{kind}");
         computer.serve_list(&packages, file).await;
         refused(&computer);
+    }
+}
+
+#[tokio::test]
+async fn an_entry_with_no_key_id_does_not_count() {
+    let packages = [package("hello", "1.0")];
+    let computer = Computer::new(&packages).await;
+    let good = sign(
+        &computer.list(&packages),
+        protected(),
+        TEST_KEY_ID,
+        &test_key(),
+    );
+    let entry = &good["signatures"][0];
+    let mut no_header = entry.clone();
+    no_header.as_object_mut().unwrap().remove("header");
+    let mut no_id = entry.clone();
+    no_id["header"] = json!({});
+    let mut empty_id = entry.clone();
+    empty_id["header"]["kid"] = "".into();
+    let list = |signatures: Value| {
+        let mut list = good.clone();
+        list["signatures"] = signatures;
+        list.to_string()
+    };
+
+    for other in [&no_header, &no_id, &empty_id] {
+        println!("{other}");
+        computer.serve_list(&packages, list(json!([other]))).await;
+        refused(&computer);
+    }
+    for other in [&no_header, &no_id, &empty_id] {
+        for both in [json!([entry, other]), json!([other, entry])] {
+            println!("{both}");
+            computer.serve_list(&packages, list(both)).await;
+            computer.ok(&["install", "hello"]);
+            // Without a stored list, the next one must be good too.
+            computer.ok(&["remove", "hello"]);
+            std::fs::remove_file(computer.root.join("cache/signed-list.sqlite")).unwrap();
+        }
     }
 }
 
