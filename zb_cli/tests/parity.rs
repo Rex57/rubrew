@@ -12,8 +12,7 @@
 //!     cargo test -p zb_cli --features parity --test parity -- --test-threads=1
 //!
 //! A plain `cargo test --workspace` leaves them out. `install_timings` compares
-//! install times instead of files; CI runs it in a separate job on a fresh
-//! runner with a release build, see `.github/workflows/parity.yml`.
+//! install times instead of files, and `.github/workflows/compare.yml` skips it.
 //!
 //! macOS only for now: binaries are compared through `otool` and `codesign`.
 #![cfg(target_os = "macos")]
@@ -63,7 +62,12 @@ impl Brew {
                     "ZB_PARITY_REQUIRE_BREW is set but no `brew` was found on PATH or in ZB_PARITY_BREW"
                 );
             }
-            eprintln!("skipping: no `brew` on PATH and ZB_PARITY_BREW is unset");
+            // Not `eprintln!`: a test that passes would not show it.
+            let _ = writeln!(
+                std::io::stderr(),
+                "{}: DID NOT RUN. There is no real `brew` on PATH, and ZB_PARITY_BREW is unset.",
+                std::thread::current().name().unwrap_or("a compare test")
+            );
             return None;
         };
         let prefix = PathBuf::from(stdout(&Self::command(&bin, &["--prefix"]), "brew --prefix"));

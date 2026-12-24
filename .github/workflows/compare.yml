@@ -1,0 +1,26 @@
+name: compare
+
+on:
+  push:
+    branches: [main, "test/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: with a real brew, macOS arm64
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The version comes from rust-toolchain.toml.
+      - run: rustup toolchain install
+      - run: brew --version
+      # One at a time: the tests share one Homebrew, which locks for each command.
+      - run: cargo test -p zb_cli --features parity --test parity -- --nocapture --test-threads=1 --skip install_timings
+        env:
+          ZB_PARITY_REQUIRE_BREW: "1"
