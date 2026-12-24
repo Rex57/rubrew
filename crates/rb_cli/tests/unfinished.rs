@@ -1,0 +1,274 @@
+//! A change that stopped half-way: RuBrew does not forget it.
+
+mod support;
+
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+
+use rusqlite::Connection;
+use support::{Computer, Run, names_in, package, wait_until};
+
+const CURRENT: &str = "Everything is up to date.\n";
+
+fn not_complete(name: &str) -> String {
+    format!(
+        "{name} is not complete: a change to it stopped half-way. To finish it, run: \
+         rubrew install {name}. To remove it, run: rubrew remove {name}.\n"
+    )
+}
+
+/// Each form of `upgrade` says that hello is not complete.
+fn upgrade_says_it(computer: &Computer) {
+    for args in [&["upgrade"][..], &["upgrade", "hello"]] {
+        let run = computer.rubrew(args);
+        run.ends(1);
+        assert_eq!(run.err, not_complete("hello"));
+        assert_eq!(run.out, "");
+    }
+}
+
+/// Hello is there, and nothing else has to be done.
+fn is_complete(computer: &Computer, version: &str) {
+    assert_eq!(
+        computer.program("hello").unwrap(),
+        format!("hello {version}")
+    );
+    assert_eq!(computer.kegs("hello"), [version]);
+    let upgrade = computer.ok(&["upgrade"]);
+    assert_eq!((upgrade.out.as_str(), upgrade.err.as_str()), (CURRENT, ""));
+    let again = computer.ok(&["install", "hello"]).out;
+    assert_eq!(again, format!("hello {version} is already installed.\n"));
+}
+
+fn nothing_is_left(computer: &Computer) {
+    for folder in ["Cellar", "bin", "opt"] {
+        assert!(names_in(&computer.root.join(folder)).is_empty(), "{folder}");
+    }
+    assert_eq!(computer.ok(&["upgrade"]).out, CURRENT);
+    let again = computer.rubrew(&["remove", "hello"]);
+    again.ends(1);
+    assert_eq!(again.err, "hello is not installed.\n");
+}
+
+/// The database never ends a command that changes `table` as `change` says.
+fn hold(computer: &Computer, change: &str) {
+    let database = Connection::open(computer.root.join("db/zb.sqlite3")).unwrap();
+    database
+        .execute_batch(&format!(
+            "CREATE VIEW endless AS WITH RECURSIVE n(i) AS
+                 (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n;
+             CREATE TRIGGER hold BEFORE {change}
+                 BEGIN SELECT COUNT(*) FROM endless; END;"
+        ))
+        .unwrap();
+}
+
+fn release(computer: &Computer) {
+    Connection::open(computer.root.join("db/zb.sqlite3"))
+        .unwrap()
+        .execute_batch("DROP TRIGGER hold; DROP VIEW endless")
+        .unwrap();
+}
+
+/// The signal comes while the first setup step runs.
+async fn a_setup_stopped_by(signal: &str) {
+    let computer = Computer::new(&[package("hello", "1.0").setup()]).await;
+    computer.ok(&["list"]);
+    let [hold, runs, result] =
+        ["hold", "setup-runs", "setup-result"].map(|file| computer.root.join(file));
+    std::fs::write(&hold, "").unwrap();
+    let mut install = computer.start(&["install", "hello"]);
+    wait_until(|| runs.exists());
+    Command::new("kill")
+        .args([signal, &install.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(!install.wait().unwrap().success());
+    wait_until(|| !runs.exists());
+    std::fs::remove_file(&hold).unwrap();
+
+    upgrade_says_it(&computer);
+    assert!(!result.exists());
+
+    computer.ok(&["install", "hello"]);
+    assert!(result.exists(), "the setup did not run again");
+    is_complete(&computer, "1.0");
+}
+
+#[tokio::test]
+async fn a_setup_that_was_killed() {
+    a_setup_stopped_by("-KILL").await;
+}
+
+#[tokio::test]
+async fn a_setup_that_ctrl_c_stopped() {
+    a_setup_stopped_by("-INT").await;
+}
+
+#[tokio::test]
+async fn a_setup_that_fails() {
+    let computer = Computer::new(&[package("hello", "1.0").setup()]).await;
+    computer.ok(&["list"]);
+    let fail = computer.root.join("fail");
+    std::fs::write(&fail, "").unwrap();
+    for _ in 0..2 {
+        let run = computer.rubrew(&["install", "hello"]);
+        run.ends(1);
+        let problem = "The package is installed, but its setup did not finish: ";
+        assert!(run.err.starts_with(problem), "{}", run.err);
+        upgrade_says_it(&computer);
+    }
+
+    std::fs::remove_file(&fail).unwrap();
+    computer.ok(&["install", "hello"]);
+    assert!(computer.root.join("setup-result").exists());
+    is_complete(&computer, "1.0");
+}
+
+/// Hello 1.0 is installed, and an upgrade to 2.0 is killed when the old version
+/// is gone: `change` holds it, and then hello has the folders `kegs`.
+async fn a_killed_upgrade(change: &str, kegs: &[&str]) -> Computer {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["install", "hello"]);
+    computer.serve(&[package("hello", "2.0")]).await;
+    computer.age_list();
+    hold(&computer, change);
+    computer.kill_when(&["upgrade"], || computer.kegs("hello") == kegs);
+    release(&computer);
+    upgrade_says_it(&computer);
+    computer
+}
+
+#[tokio::test]
+async fn an_upgrade_killed_after_the_old_version_is_gone() {
+    for (change, kegs) in [
+        ("INSERT ON installed_kegs", &["2.0"][..]),
+        ("INSERT ON unfinished WHEN NEW.version = '2.0'", &[]),
+    ] {
+        let computer = a_killed_upgrade(change, kegs).await;
+        computer.ok(&["install", "hello"]);
+        is_complete(&computer, "2.0");
+
+        let computer = a_killed_upgrade(change, kegs).await;
+        assert_eq!(computer.ok(&["remove", "hello"]).out, "Removed hello.\n");
+        nothing_is_left(&computer);
+    }
+}
+
+/// `change` meets a file of the user in the place of a link.
+fn meets_a_file(computer: &Computer, change: &str, version: &str) {
+    let own = computer.root.join("bin/hello");
+    let _ = std::fs::remove_file(&own);
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, "my own file").unwrap();
+    computer.rubrew(&[change, "hello"]).ends(1);
+
+    upgrade_says_it(computer);
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "my own file");
+    std::fs::remove_file(&own).unwrap();
+    upgrade_says_it(computer);
+
+    computer.ok(&["install", "hello"]);
+    is_complete(computer, version);
+}
+
+#[tokio::test]
+async fn an_install_and_an_upgrade_that_met_a_file_of_the_user() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["list"]);
+    meets_a_file(&computer, "install", "1.0");
+
+    computer.serve(&[package("hello", "2.0")]).await;
+    computer.age_list();
+    meets_a_file(&computer, "upgrade", "2.0");
+}
+
+#[tokio::test]
+async fn a_remove_that_stopped_after_its_record_is_gone() {
+    let removes_the_rest = |computer: &Computer| {
+        upgrade_says_it(computer);
+        let run: Run = computer.ok(&["remove", "hello"]);
+        assert_eq!(
+            (run.out.as_str(), run.err.as_str()),
+            ("Removed hello.\n", "")
+        );
+        nothing_is_left(computer);
+    };
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+
+    // The folder is still there.
+    computer.ok(&["install", "hello"]);
+    let bin = computer.root.join("Cellar/hello/1.0/bin");
+    let set_mode = |mode| {
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o555);
+    computer.rubrew(&["remove", "hello"]).ends(1);
+    set_mode(0o755);
+    assert_eq!(computer.kegs("hello"), ["1.0"]);
+    removes_the_rest(&computer);
+
+    // The folder is gone too, and the note is not.
+    computer.ok(&["install", "hello"]);
+    hold(&computer, "DELETE ON unfinished");
+    let folder = computer.root.join("Cellar/hello");
+    computer.kill_when(&["remove", "hello"], || !folder.exists());
+    release(&computer);
+    removes_the_rest(&computer);
+}
+
+/// Only a folder that a note names goes with a second remove.
+#[tokio::test]
+async fn a_remove_of_a_folder_that_rubrew_does_not_know() {
+    let computer = Computer::new(&[package("two", "1.0")]).await;
+    computer.ok(&["install", "two"]);
+    let unknown = computer.root.join("Cellar/hello/1.0");
+    std::fs::create_dir_all(&unknown).unwrap();
+    let run = computer.rubrew(&["remove", "hello"]);
+    run.ends(1);
+    assert_eq!(run.err, "hello is not installed.\n");
+    assert!(unknown.exists());
+}
+
+#[tokio::test]
+async fn nothing_stopped() {
+    let packages = [package("hello", "1.0").setup(), package("two", "1.0")];
+    let computer = Computer::new(&packages).await;
+    computer.ok(&["install", "hello", "two"]);
+    is_complete(&computer, "1.0");
+    for name in ["hello", "two"] {
+        assert_eq!(computer.ok(&["upgrade", name]).out, CURRENT);
+    }
+}
+
+#[tokio::test]
+async fn another_package_has_a_new_version() {
+    let computer = Computer::new(&[package("hello", "1.0").setup(), package("two", "1.0")]).await;
+    computer.ok(&["install", "two"]);
+    std::fs::write(computer.root.join("fail"), "").unwrap();
+    computer.rubrew(&["install", "hello"]).ends(1);
+    computer
+        .serve(&[package("hello", "1.0").setup(), package("two", "2.0")])
+        .await;
+    computer.age_list();
+
+    let run = computer.rubrew(&["upgrade"]);
+    run.ends(1);
+    assert_eq!(run.err, not_complete("hello"));
+    assert!(
+        run.out.contains("Upgraded two from 1.0 to 2.0."),
+        "{}",
+        run.out
+    );
+    assert_eq!(computer.program("two").unwrap(), "two 2.0");
+
+    // A new version of hello finishes it.
+    std::fs::remove_file(computer.root.join("fail")).unwrap();
+    computer
+        .serve(&[package("hello", "2.0").setup(), package("two", "2.0")])
+        .await;
+    computer.age_list();
+    let run = computer.ok(&["upgrade"]);
+    assert_eq!(run.err, "");
+    is_complete(&computer, "2.0");
+}

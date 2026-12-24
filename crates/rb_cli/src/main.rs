@@ -276,10 +276,15 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
         names.into_iter().map(short_name).collect()
     };
 
+    let unfinished = installer.list_unfinished()?;
     let mut ok = true;
     let mut all_current = true;
-    for name in names {
-        let new = match installer.is_outdated(&name).await {
+    for name in &names {
+        // The part after the loop is about it.
+        if !installer.is_installed(name) && unfinished.contains(name) {
+            continue;
+        }
+        let new = match installer.is_outdated(name).await {
             Ok(None) => continue,
             Ok(Some(new)) => new,
             // Homebrew removed it from the list. That must not fail every later upgrade.
@@ -300,10 +305,7 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 continue;
             }
         };
-        match installer
-            .upgrade(&name, false, true, Some(progress()))
-            .await
-        {
+        match installer.upgrade(name, false, true, Some(progress())).await {
             Ok(result) => {
                 all_current = false;
                 say!(
@@ -324,6 +326,15 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 complain!("{}", sentence(&problem, &e));
                 ok = false;
             }
+        }
+    }
+    for name in installer.list_unfinished()? {
+        if all || names.contains(&name) {
+            complain!(
+                "{name} is not complete: a change to it stopped half-way. To finish it, run: \
+                 rubrew install {name}. To remove it, run: rubrew remove {name}."
+            );
+            ok = false;
         }
     }
     if ok && all_current {

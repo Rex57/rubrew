@@ -22,10 +22,6 @@ const SLOW: Duration = Duration::from_secs(3);
 /// For a command that the test stops itself. A fault ends the test after this time.
 const NEVER: Duration = Duration::from_secs(20);
 
-fn start(computer: &Computer, args: &[&str]) -> Child {
-    piped(&mut computer.command(args))
-}
-
 fn piped(command: &mut Command) -> Child {
     command
         .stdout(Stdio::piped())
@@ -36,7 +32,7 @@ fn piped(command: &mut Command) -> Child {
 
 /// Start an install, and come back when it is in the middle of its work.
 async fn start_install(computer: &Computer, package: &Package) -> Child {
-    let child = start(computer, &["install", &package.name]);
+    let child = computer.start(&["install", &package.name]);
     computer.wait_for_download(package).await;
     child
 }
@@ -93,7 +89,7 @@ async fn the_second_command_says_that_it_waits_and_then_works() {
     let computer = Computer::new(&[slow.clone(), package("hello", "1.0")]).await;
     let first = start_install(&computer, &slow).await;
 
-    let mut second = start(&computer, &["install", "hello"]);
+    let mut second = computer.start(&["install", "hello"]);
     says_it_waits(&mut second);
 
     end_well(first);
@@ -121,7 +117,7 @@ async fn install_then_remove_of_the_same_package() {
     let computer = Computer::new(std::slice::from_ref(&hello)).await;
     let install = start_install(&computer, &hello).await;
 
-    let mut remove = start(&computer, &["remove", "hello"]);
+    let mut remove = computer.start(&["remove", "hello"]);
     says_it_waits(&mut remove);
 
     end_well(install);
@@ -148,7 +144,7 @@ async fn remove_then_install_of_the_same_package() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    let mut install = start(&computer, &["install", "hello"]);
+    let mut install = computer.start(&["install", "hello"]);
     says_it_waits(&mut install);
     assert_eq!(computer.program("hello").unwrap(), "hello 1.0");
 
@@ -169,7 +165,7 @@ async fn install_then_upgrade() {
     computer.age_list();
     let install = start_install(&computer, &app).await;
 
-    let mut upgrade = start(&computer, &["upgrade"]);
+    let mut upgrade = computer.start(&["upgrade"]);
     says_it_waits(&mut upgrade);
 
     end_well(install);
@@ -188,10 +184,10 @@ async fn upgrade_then_install() {
     let new = package("hello", "2.0").delay(SLOW);
     computer.serve(&[new.clone(), package("app", "1.0")]).await;
     computer.age_list();
-    let upgrade = start(&computer, &["upgrade", "hello"]);
+    let upgrade = computer.start(&["upgrade", "hello"]);
     computer.wait_for_download(&new).await;
 
-    let mut install = start(&computer, &["install", "app", "hello"]);
+    let mut install = computer.start(&["install", "app", "hello"]);
     says_it_waits(&mut install);
 
     end_well(upgrade);
@@ -210,7 +206,7 @@ async fn two_installs_of_one_package_install_it_once() {
         let computer = Computer::new(&[hello]).await;
 
         // Also the first use of the folder, by both.
-        let both = [(); 2].map(|()| start(&computer, &["install", "hello"]));
+        let both = [(); 2].map(|()| computer.start(&["install", "hello"]));
 
         let both = both.map(|child| end_well(child).out);
         let installs = both.iter().filter(|out| out.contains("Installed hello"));
@@ -258,7 +254,7 @@ async fn a_killed_command_does_not_block_the_next_one() {
     let slow = package("slow", "1.0").delay(NEVER);
     let computer = Computer::new(&[slow.clone(), package("hello", "1.0")]).await;
     let first = start_install(&computer, &slow).await;
-    let mut second = start(&computer, &["install", "hello"]);
+    let mut second = computer.start(&["install", "hello"]);
     says_it_waits(&mut second);
 
     kill_hard(first);

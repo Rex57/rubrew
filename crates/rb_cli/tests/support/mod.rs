@@ -2,8 +2,9 @@
 #![allow(dead_code)] // each test file uses a part of it
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::rand::SystemRandom;
@@ -45,6 +46,8 @@ pub struct Package {
     pub files: Vec<(String, Vec<u8>)>,
     /// Links in the package: a path and its target.
     pub links: Vec<(String, String)>,
+    /// More keys of its entry in the list.
+    pub listed: Vec<(String, Value)>,
 }
 
 /// A package with one program, which prints its name and version.
@@ -60,6 +63,7 @@ pub fn package(name: &str, version: &str) -> Package {
         cellar: ":any_skip_relocation".into(),
         files: Vec::new(),
         links: Vec::new(),
+        listed: Vec::new(),
     }
 }
 
@@ -102,6 +106,30 @@ impl Package {
     pub fn link(mut self, path: &str, target: &str) -> Self {
         self.links.push((path.into(), target.into()));
         self
+    }
+
+    pub fn listed(mut self, key: &str, value: Value) -> Self {
+        self.listed.push((key.into(), value));
+        self
+    }
+
+    /// With a setup step, which makes the file `setup-result` in the folder of
+    /// RuBrew. It waits while a file `hold` is there, and fails when `fail` is.
+    /// The file `setup-runs` is there while it runs.
+    pub fn setup(self) -> Self {
+        const SETUP: &str = "#!/bin/sh
+            cd \"$1\" && touch setup-runs || exit 1
+            trap 'rm setup-runs' EXIT
+            while [ -e hold ]; do kill -0 $PPID || exit 1; sleep 0.05; done
+            [ ! -e fail ] && touch setup-result";
+        self.file("libexec/setup", SETUP).listed(
+            "post_install_steps",
+            json!([{
+                "type": "run",
+                "command": { "base": "prefix", "path": "libexec/setup" },
+                "args": ["{{HOMEBREW_PREFIX}}"],
+            }]),
+        )
     }
 
     pub fn url_path(&self) -> String {
@@ -161,12 +189,16 @@ impl Package {
                 (tag.clone(), build)
             })
             .collect();
-        json!({
+        let mut entry = json!({
             "name": self.name,
             "versions": { "stable": self.version },
             "dependencies": self.needs,
             "bottle": { "stable": { "files": files } },
-        })
+        });
+        for (key, value) in &self.listed {
+            entry[key] = value.clone();
+        }
+        entry
     }
 }
 
@@ -298,6 +330,23 @@ impl Computer {
         self.command(args).output().unwrap().into()
     }
 
+    /// Start a command, and go on while it runs.
+    pub fn start(&self, args: &[&str]) -> Child {
+        self.command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Start a command, and kill it hard when `ready`.
+    pub fn kill_when(&self, args: &[&str], ready: impl Fn() -> bool) {
+        let mut child = self.start(args);
+        wait_until(ready);
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
     /// Like `rubrew`, and the command must end with 0.
     #[track_caller]
     pub fn ok(&self, args: &[&str]) -> Run {
@@ -367,6 +416,31 @@ impl From<Output> for Run {
             err: String::from_utf8(output.stderr).unwrap(),
         }
     }
+}
+
+/// A fault ends the test after some time.
+#[track_caller]
+pub fn wait_until(ready: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !ready() {
+        assert!(start.elapsed() < Duration::from_secs(20), "not ready");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Wait until the command says that it waits for another one. What it says
+/// after that stays for the caller.
+#[track_caller]
+pub fn says_it_waits(child: &mut Child) {
+    let mut line = String::new();
+    // With no buffer, so that the later text stays.
+    BufReader::with_capacity(1, child.stderr.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(
+        line,
+        "Another RuBrew command is running. RuBrew waits for it. Press Ctrl-C to stop waiting.\n"
+    );
 }
 
 /// The names in a folder, sorted. A missing folder is empty.

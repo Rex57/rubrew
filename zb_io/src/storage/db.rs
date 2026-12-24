@@ -270,7 +270,7 @@ impl Database {
     }
 
     /// Note, before its folder comes or its links go, that this version of a
-    /// package can be on the disk with no record or no links.
+    /// package can be on the disk with no record, no links or no setup.
     pub(crate) fn note_unfinished(&self, name: &str, version: &str) -> Result<(), Error> {
         Self::write_unfinished(&self.conn, name, version)
     }
@@ -284,8 +284,8 @@ impl Database {
         Ok(())
     }
 
-    /// Drop the note of a version that has its record and its links, or no
-    /// folder.
+    /// Drop the note of a version that has its record, its links and its setup,
+    /// or no folder.
     pub(crate) fn note_finished(&self, name: &str, version: &str) -> Result<(), Error> {
         self.conn
             .execute(

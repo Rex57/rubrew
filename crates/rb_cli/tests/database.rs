@@ -4,7 +4,6 @@ mod support;
 
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, TransactionBehavior};
@@ -199,9 +198,9 @@ async fn the_database_is_lost_while_a_command_waits() {
     computer
         .serve(&[slow.clone(), package("three", "1.0")])
         .await;
-    let mut first = start(&computer, &["install", "slow"]);
+    let mut first = computer.start(&["install", "slow"]);
     computer.wait_for_download(&slow).await;
-    let second = start(&computer, &["install", "three"]);
+    let second = computer.start(&["install", "three"]);
     std::thread::sleep(Duration::from_millis(700));
 
     std::fs::remove_file(database(&computer)).unwrap();
@@ -222,27 +221,6 @@ async fn the_database_is_lost_while_a_command_waits() {
 
 // Not damage: the work goes on.
 
-fn start(computer: &Computer, args: &[&str]) -> std::process::Child {
-    computer
-        .command(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
-}
-
-/// Start a command, and kill it hard when `ready`.
-fn kill_when(computer: &Computer, args: &[&str], ready: impl Fn() -> bool) {
-    let mut child = start(computer, args);
-    let begin = Instant::now();
-    while !ready() {
-        assert!(begin.elapsed() < Duration::from_secs(20), "not ready");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    child.kill().unwrap();
-    child.wait().unwrap();
-}
-
 fn hello_works(computer: &Computer) {
     computer.ok(&["list"]);
     computer.ok(&["install", "hello"]);
@@ -255,7 +233,7 @@ fn hello_works(computer: &Computer) {
 #[tokio::test]
 async fn a_first_install_killed_after_the_download() {
     let computer = Computer::new(&[package("hello", "1.0")]).await;
-    kill_when(&computer, &["install", "hello"], || {
+    computer.kill_when(&["install", "hello"], || {
         !names_in(&computer.root.join("cache/blobs")).is_empty()
     });
     hello_works(&computer);
@@ -269,7 +247,7 @@ async fn a_first_install_killed_after_the_package_folder() {
     let keg = computer.root.join("Cellar/hello/1.0");
     let kill = || {
         // Holds the install before its record: the folder is there.
-        let mut child = start(&computer, &["install", "hello"]);
+        let mut child = computer.start(&["install", "hello"]);
         let notes = "SELECT COUNT(*) FROM unfinished";
         let begin = Instant::now();
         let mut database = loop {
@@ -308,7 +286,7 @@ async fn a_first_install_killed_after_the_package_folder() {
 async fn a_first_install_killed_after_the_record() {
     let slow = package("slow", "1.0").delay(Duration::from_secs(20));
     let computer = Computer::new(&[package("hello", "1.0"), slow]).await;
-    kill_when(&computer, &["install", "hello", "slow"], || {
+    computer.kill_when(&["install", "hello", "slow"], || {
         computer.ok(&["list"]).out == "hello 1.0\n"
     });
     // The worst moment is before the links, and a test cannot stop it there.
@@ -377,8 +355,8 @@ async fn a_database_that_is_locked_is_not_damaged() {
     let hold = other
         .transaction_with_behavior(TransactionBehavior::Exclusive)
         .unwrap();
-    let list = start(&computer, &["list"]);
-    let remove = start(&computer, &["remove", "two"]);
+    let list = computer.start(&["list"]);
+    let remove = computer.start(&["remove", "two"]);
     std::thread::sleep(Duration::from_secs(1));
     drop(hold);
     for child in [list, remove] {
@@ -411,9 +389,7 @@ async fn kill_after_the_links(computer: &Computer, args: &[&str]) {
                  BEGIN SELECT COUNT(*) FROM endless; END;",
         )
         .unwrap();
-    kill_when(computer, args, || {
-        !computer.root.join("bin/hello").is_symlink()
-    });
+    computer.kill_when(args, || !computer.root.join("bin/hello").is_symlink());
     Connection::open(database(computer))
         .unwrap()
         .execute_batch("DROP TRIGGER hold; DROP VIEW endless")
@@ -725,7 +701,7 @@ async fn no_packages_and_no_damage() {
     let hold = other
         .transaction_with_behavior(TransactionBehavior::Exclusive)
         .unwrap();
-    let list = start(&computer, &["list"]);
+    let list = computer.start(&["list"]);
     std::thread::sleep(Duration::from_secs(1));
     drop(hold);
     let run: Run = list.wait_with_output().unwrap().into();

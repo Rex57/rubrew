@@ -5,10 +5,13 @@ use super::{ChangePermit, Installer};
 impl Installer {
     pub fn uninstall(&mut self, name: &str) -> Result<(), Error> {
         let permit = self.change_permit(|| {})?;
-        let installed = self.db.get_installed(name).ok_or(Error::NotInstalled {
-            name: name.to_string(),
-        })?;
-        self.uninstall_by_version(&permit, name, &installed.version)?;
+        if let Some(installed) = self.db.get_installed(name) {
+            self.uninstall_by_version(&permit, name, &installed.version)?;
+        } else if !self.list_unfinished()?.contains(name) {
+            return Err(Error::NotInstalled {
+                name: name.to_string(),
+            });
+        }
         self.remove_leftovers(name)
     }
 

@@ -7,7 +7,7 @@ mod source;
 mod uninstall;
 mod upgrade;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -81,7 +81,7 @@ pub struct ExecuteResult {
     /// Messages from `warn` post-install steps.
     pub notices: Vec<PostInstallNotice>,
     /// Packages whose post-install steps failed. Each is installed and
-    /// linked; the steps can be retried with `zb postinstall`.
+    /// linked, and stays unfinished: the next install runs the steps again.
     pub post_install_failures: Vec<Error>,
     /// Caveats of the installed formulae, with their paths filled in.
     pub caveats: Vec<FormulaCaveats>,
@@ -403,8 +403,11 @@ impl Installer {
         }
 
         for item in &finished {
-            let version = item.formula.effective_version();
-            self.db.note_finished(&item.install_name, &version)?;
+            // The others have their note until the setup has ended.
+            if item.formula.post_install_steps.is_empty() {
+                let version = item.formula.effective_version();
+                self.db.note_finished(&item.install_name, &version)?;
+            }
         }
         for name in positions.keys() {
             if let Err(e) = self.remove_leftovers(name) {
@@ -426,6 +429,8 @@ impl Installer {
             report(InstallProgress::PostInstallStarted { name: name.clone() });
             match self.run_post_install(permit, &item.formula).await {
                 Ok(messages) => {
+                    let version = item.formula.effective_version();
+                    self.db.note_finished(&item.install_name, &version)?;
                     notices.extend(messages.into_iter().map(|message| PostInstallNotice {
                         name: name.clone(),
                         message,
@@ -546,6 +551,13 @@ impl Installer {
 
     pub fn list_installed(&self) -> Result<Vec<crate::storage::db::InstalledKeg>, Error> {
         self.db.list_installed()
+    }
+
+    /// The packages that a change left before it was complete: with a record,
+    /// its links, and a setup that ended with success. Some have no record.
+    pub fn list_unfinished(&self) -> Result<BTreeSet<String>, Error> {
+        let notes = self.db.list_unfinished()?;
+        Ok(notes.into_iter().map(|(name, _)| name).collect())
     }
 
     pub fn keg_path(&self, name: &str, version: &str) -> PathBuf {
