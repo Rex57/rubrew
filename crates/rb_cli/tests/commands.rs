@@ -86,6 +86,36 @@ async fn upgrade_replaces_the_old_version() {
 }
 
 #[tokio::test]
+async fn upgrade_of_all_leaves_a_package_with_no_ready_made_build() {
+    const NO_TOOL: &str = "RuBrew has no ready-made build of tool for this computer.";
+    let old = ["app", "other", "tool"].map(|name| package(name, "1.0"));
+    // For tool itself, and for app, which now needs it.
+    for left in ["tool", "app"] {
+        let computer = Computer::new(&old).await;
+        computer.ok(&["install", left, "other"]);
+        let app = package("app", "2.0").needs("tool");
+        let tool = package("tool", "2.0").source_only();
+        computer.serve(&[app, package("other", "2.0"), tool]).await;
+        computer.age_list();
+
+        let named = computer.rubrew(&["upgrade", left]);
+        assert_eq!(named.code, Some(1));
+        assert_eq!(named.err, format!("{NO_TOOL}\n"));
+
+        let all = computer.ok(&["upgrade"]);
+        assert_eq!(
+            all.err,
+            format!("{NO_TOOL} RuBrew leaves {left} as it is.\n")
+        );
+        assert_eq!(computer.program(left).unwrap(), format!("{left} 1.0"));
+        assert_eq!(computer.program("other").unwrap(), "other 2.0");
+
+        let again = computer.ok(&["upgrade"]);
+        assert_eq!(again.out, "", "not everything is up to date");
+    }
+}
+
+#[tokio::test]
 async fn homebrews_own_source_is_known_in_any_case() {
     let computer = Computer::new(&[package("hello", "1.0")]).await;
     computer.ok(&["install", "Homebrew/core/hello"]);

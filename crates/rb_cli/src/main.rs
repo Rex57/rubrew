@@ -264,7 +264,7 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
     };
 
     let mut ok = true;
-    let mut upgraded = false;
+    let mut all_current = true;
     for name in names {
         let new = match installer.is_outdated(&name).await {
             Ok(None) => continue,
@@ -272,6 +272,11 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
             // Homebrew removed it from the list. That must not fail every later upgrade.
             Err(e @ Error::MissingFormula { .. }) if all => {
                 complain!("{} RuBrew leaves {name} as it is.", sentence("", &e));
+                continue;
+            }
+            Err(e @ Error::UnsupportedBottle { .. }) if all => {
+                complain!("{} RuBrew leaves {name} as it is.", sentence("", &e));
+                all_current = false;
                 continue;
             }
             Err(e @ Error::DamagedList) => return Err(e),
@@ -287,13 +292,18 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
             .await
         {
             Ok(result) => {
-                upgraded = true;
+                all_current = false;
                 say!(
                     "Upgraded {name} from {} to {}.",
                     new.installed_version,
                     new.current_version
                 );
                 ok &= report(result);
+            }
+            // A package that it needs has no build.
+            Err(e @ Error::UnsupportedBottle { .. }) if all => {
+                complain!("{} RuBrew leaves {name} as it is.", sentence("", &e));
+                all_current = false;
             }
             Err(e @ Error::DamagedList) => return Err(e),
             Err(e) => {
@@ -303,7 +313,7 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
             }
         }
     }
-    if ok && !upgraded {
+    if ok && all_current {
         say!("Everything is up to date.");
     }
     Ok(ok)
