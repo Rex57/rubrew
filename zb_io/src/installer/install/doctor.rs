@@ -257,11 +257,16 @@ impl Installer {
     /// another, like a store entry left unreferenced once a stale record is
     /// removed. Stops early if a pass fixes nothing. Returns everything that
     /// was fixed, and what's left.
+    ///
+    /// The caller's report is not used: another program may have installed or
+    /// removed something since, and `repair` deletes what the report names.
     pub fn repair_until_healthy(
         &mut self,
-        mut report: DiagnosticReport,
+        _report: DiagnosticReport,
     ) -> Result<(RepairSummary, DiagnosticReport), Error> {
         const MAX_PASSES: usize = 5;
+        let _permit = self.change_permit(|| {})?;
+        let mut report = self.diagnose_state()?;
         let mut total = RepairSummary::default();
         for _ in 0..MAX_PASSES {
             let pass = self.repair(&report)?;
@@ -275,7 +280,10 @@ impl Installer {
         Ok((total, report))
     }
 
-    pub fn repair(&mut self, report: &DiagnosticReport) -> Result<RepairSummary, Error> {
+    /// `report` must be from after the permit, so only `repair_until_healthy`
+    /// calls this.
+    fn repair(&mut self, report: &DiagnosticReport) -> Result<RepairSummary, Error> {
+        let _permit = self.change_permit(|| {})?;
         let mut summary = RepairSummary::default();
 
         for misnamed in &report.misnamed_records {

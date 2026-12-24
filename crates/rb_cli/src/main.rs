@@ -98,6 +98,17 @@ async fn run(command: Command) -> Result<bool, Error> {
     let server = env::var("RUBREW_API_URL").ok();
     let mut installer =
         create_signed_installer(&root, &root, DOWNLOADS_AT_ONCE, server, USER_AGENT)?;
+    // Before the package list and the plan: the command that has the permit may
+    // change what is installed.
+    let _permit = match command {
+        Command::List => None,
+        _ => Some(installer.change_permit(|| {
+            complain!(
+                "Another RuBrew command is running. RuBrew waits for it. \
+                 Press Ctrl-C to stop waiting."
+            );
+        })?),
+    };
     if matches!(command, Command::Install { .. } | Command::Upgrade { .. })
         && !open_package_list(&installer).await
     {

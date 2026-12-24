@@ -8,9 +8,9 @@ mod uninstall;
 mod upgrade;
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::Semaphore;
@@ -35,20 +35,11 @@ use bottle::{BottleJob, dependency_cellar_path, prepare_bottle, stream_into_stor
 const MAX_CORRUPTION_RETRIES: usize = 3;
 const SOURCE_KEY_PREFIX: &str = "source:";
 
-/// Acquire the cross-process install lock. The returned `File` must be kept
-/// alive (e.g. `let _lock = ...`) for the duration the lock should be held —
-/// dropping it releases the flock. Re-acquiring in the same process while the
-/// guard is alive would deadlock, so multi-step flows (e.g. `upgrade`) take
-/// the lock once and call the no-lock `execute_inner` directly.
-pub(crate) fn acquire_install_lock(locks_dir: &Path) -> Result<File, Error> {
-    let lock_path = locks_dir.join("install.lock");
-    let lock_file =
-        File::create(&lock_path).map_err(Error::store("failed to create install lock"))?;
-    lock_file
-        .lock()
-        .map_err(Error::store("failed to acquire install lock"))?;
-    Ok(lock_file)
-}
+/// The right to change files and records: no other program has one for the
+/// same root. Only [`Installer::change_permit`] gives it, and dropping it
+/// ends the change.
+#[must_use = "the change ends when the permit is dropped"]
+pub struct ChangePermit(#[allow(dead_code)] Arc<File>);
 
 pub struct Installer {
     api_client: ApiClient,
@@ -59,6 +50,8 @@ pub struct Installer {
     pub(crate) db: Database,
     prefix: PathBuf,
     locks_dir: PathBuf,
+    /// The lock file of the permit that is out, if there is one.
+    permit: Weak<File>,
     /// `<root>/cache`, beside the blob cache.
     cache_dir: PathBuf,
 }
@@ -146,6 +139,7 @@ impl Installer {
             db,
             prefix,
             locks_dir,
+            permit: Weak::new(),
             cache_dir,
         }
     }
@@ -163,6 +157,35 @@ impl Installer {
         Ok(self.api_client.index_len())
     }
 
+    /// Take the permit to change something. When another program has it, call
+    /// `on_wait` and wait with no time limit. An installer that already has
+    /// the permit shares it, so one change can contain others.
+    ///
+    /// Take it before you read what is installed or make a plan: the program
+    /// that had it may have changed both.
+    pub fn change_permit(&mut self, on_wait: impl FnOnce()) -> Result<ChangePermit, Error> {
+        if let Some(lock_file) = self.permit.upgrade() {
+            return Ok(ChangePermit(lock_file));
+        }
+        let lock_file = File::create(self.locks_dir.join("install.lock"))
+            .map_err(Error::store("failed to create install lock"))?;
+        match lock_file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                on_wait();
+                lock_file
+                    .lock()
+                    .map_err(Error::store("failed to acquire install lock"))?;
+            }
+            Err(TryLockError::Error(e)) => {
+                return Err(Error::store("failed to acquire install lock")(e));
+            }
+        }
+        let lock_file = Arc::new(lock_file);
+        self.permit = Arc::downgrade(&lock_file);
+        Ok(ChangePermit(lock_file))
+    }
+
     pub async fn execute(&mut self, plan: InstallPlan, link: bool) -> Result<ExecuteResult, Error> {
         self.execute_with_progress(plan, link, None).await
     }
@@ -173,15 +196,15 @@ impl Installer {
         link: bool,
         progress: Option<Arc<ProgressCallback>>,
     ) -> Result<ExecuteResult, Error> {
-        let _lock = acquire_install_lock(&self.locks_dir)?;
-        self.execute_inner(plan, link, progress).await
+        let permit = self.change_permit(|| {})?;
+        self.execute_inner(&permit, plan, link, progress).await
     }
 
-    /// No-lock variant of `execute_with_progress`. Callers MUST already hold
-    /// the install lock — used by `upgrade` to compose uninstall + install
-    /// under a single lock acquisition.
+    /// `execute_with_progress` for a caller that has the permit, such as
+    /// `upgrade`, which removes and installs in one change.
     pub(crate) async fn execute_inner(
         &mut self,
+        permit: &ChangePermit,
         plan: InstallPlan,
         link: bool,
         progress: Option<Arc<ProgressCallback>>,
@@ -336,7 +359,7 @@ impl Installer {
             }
             let name = item.formula.name.clone();
             report(InstallProgress::PostInstallStarted { name: name.clone() });
-            match self.run_post_install(&item.formula).await {
+            match self.run_post_install(permit, &item.formula).await {
                 Ok(messages) => {
                     notices.extend(messages.into_iter().map(|message| PostInstallNotice {
                         name: name.clone(),
@@ -367,6 +390,8 @@ impl Installer {
     }
 
     pub async fn install(&mut self, names: &[String], link: bool) -> Result<ExecuteResult, Error> {
+        // Before the plan, and for all of the names.
+        let _permit = self.change_permit(|| {})?;
         let (casks, formulas): (Vec<_>, Vec<_>) = names
             .iter()
             .cloned()
@@ -397,12 +422,13 @@ impl Installer {
         names: &[String],
         link: bool,
     ) -> Result<ExecuteResult, Error> {
+        let permit = self.change_permit(|| {})?;
         let mut installed = 0usize;
         for name in names {
             let token = name
                 .strip_prefix("cask:")
                 .expect("install_casks expects cask: prefixed names");
-            self.install_single_cask(token, link).await?;
+            self.install_single_cask(&permit, token, link).await?;
             installed += 1;
         }
         Ok(ExecuteResult {
@@ -540,6 +566,7 @@ fn open_installer(
         db,
         prefix: prefix.to_path_buf(),
         locks_dir,
+        permit: Weak::new(),
         cache_dir: root.join("cache"),
     })
 }

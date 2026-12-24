@@ -13,7 +13,7 @@ use crate::network::download::{
 use crate::progress::InstallProgress;
 use crate::storage::store::Store;
 
-use super::{Installer, MAX_CORRUPTION_RETRIES, PlannedInstall};
+use super::{ChangePermit, Installer, MAX_CORRUPTION_RETRIES, PlannedInstall};
 
 impl Installer {
     /// Clone a prepared store entry into the Cellar, record it, and link it.
@@ -169,6 +169,7 @@ impl Installer {
 
     pub(super) async fn install_single_cask(
         &mut self,
+        _permit: &ChangePermit,
         token: &str,
         link: bool,
     ) -> Result<(), Error> {

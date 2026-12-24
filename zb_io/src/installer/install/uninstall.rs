@@ -1,16 +1,22 @@
 use zb_core::{Error, formula_token};
 
-use super::Installer;
+use super::{ChangePermit, Installer};
 
 impl Installer {
     pub fn uninstall(&mut self, name: &str) -> Result<(), Error> {
+        let permit = self.change_permit(|| {})?;
         let installed = self.db.get_installed(name).ok_or(Error::NotInstalled {
             name: name.to_string(),
         })?;
-        self.uninstall_by_version(name, &installed.version)
+        self.uninstall_by_version(&permit, name, &installed.version)
     }
 
-    pub fn uninstall_by_version(&mut self, name: &str, version: &str) -> Result<(), Error> {
+    pub(super) fn uninstall_by_version(
+        &mut self,
+        _permit: &ChangePermit,
+        name: &str,
+        version: &str,
+    ) -> Result<(), Error> {
         let keg_name = formula_token(name);
 
         let keg_path = self.cellar.keg_path(keg_name, version);
@@ -28,6 +34,7 @@ impl Installer {
     }
 
     pub fn gc(&mut self) -> Result<Vec<String>, Error> {
+        let _permit = self.change_permit(|| {})?;
         let unreferenced = self.db.get_unreferenced_store_keys()?;
         let mut removed = Vec::new();
 

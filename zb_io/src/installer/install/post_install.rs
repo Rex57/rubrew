@@ -2,7 +2,7 @@ use std::fs;
 
 use zb_core::{Error, Formula};
 
-use super::Installer;
+use super::{ChangePermit, Installer};
 use crate::installer::post_install::{PostInstallContext, expand_caveats, run_steps};
 
 use super::FormulaCaveats;
@@ -36,7 +36,11 @@ impl Installer {
 
     /// Run a formula's post-install steps against its installed keg.
     /// Returns the messages of its `warn` steps.
-    pub(super) async fn run_post_install(&self, formula: &Formula) -> Result<Vec<String>, Error> {
+    pub(super) async fn run_post_install(
+        &self,
+        _permit: &ChangePermit,
+        formula: &Formula,
+    ) -> Result<Vec<String>, Error> {
         if formula.post_install_steps.is_empty() {
             return Ok(Vec::new());
         }
@@ -59,11 +63,12 @@ impl Installer {
     /// `brew postinstall` does. The steps come from the current formula
     /// definition and run against the installed version.
     pub async fn post_install(&mut self, name: &str) -> Result<Vec<String>, Error> {
+        let permit = self.change_permit(|| {})?;
         let installed = self.db.get_installed(name).ok_or(Error::NotInstalled {
             name: name.to_string(),
         })?;
         let formula = self.installed_formula(name, &installed.version).await?;
-        self.run_post_install(&formula).await
+        self.run_post_install(&permit, &formula).await
     }
 
     /// The caveats of an installed formula, as `zb info` shows them. They

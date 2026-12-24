@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use zb_core::{Error, InstallMethod};
 
-use super::{ExecuteResult, InstallPlan, Installer, acquire_install_lock};
+use super::{ExecuteResult, InstallPlan, Installer};
 use crate::network::download::{DownloadProgressCallback, DownloadRequest};
 use crate::progress::{InstallProgress, ProgressCallback};
 
@@ -28,9 +28,9 @@ impl Installer {
         link: bool,
         progress: Option<Arc<ProgressCallback>>,
     ) -> Result<ExecuteResult, Error> {
-        // One lock for the entire flow — uninstall + install must not race
+        // One permit for the entire flow — uninstall + install must not race
         // with other zb processes touching the same package.
-        let _lock = acquire_install_lock(&self.locks_dir)?;
+        let permit = self.change_permit(|| {})?;
 
         let old = self.db.get_installed(name).ok_or(Error::NotInstalled {
             name: name.to_string(),
@@ -50,10 +50,9 @@ impl Installer {
         // failure here leaves the existing keg intact.
         self.prefetch_plan_bottles(&plan, progress.clone()).await?;
 
-        self.uninstall_by_version(name, &old.version)?;
+        self.uninstall_by_version(&permit, name, &old.version)?;
 
-        // We already hold the lock, so call the no-lock variant.
-        self.execute_inner(plan, link, progress).await
+        self.execute_inner(&permit, plan, link, progress).await
     }
 
     /// Pre-download bottle artifacts in `plan` into the blob cache. No-op
