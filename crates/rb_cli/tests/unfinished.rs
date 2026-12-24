@@ -3,11 +3,12 @@
 mod support;
 
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
 use serde_json::json;
-use support::{Computer, Run, names_in, package, wait_until};
+use support::{Computer, Package, Run, names_in, package, wait_until};
 
 const CURRENT: &str = "Everything is up to date.\n";
 
@@ -301,6 +302,79 @@ async fn an_upgrade_that_brings_a_package_that_fails() {
     let upgrade = computer.rubrew(&["upgrade"]);
     upgrade.ends(1);
     assert!(!upgrade.out.contains("Upgraded"), "{}", upgrade.out);
+}
+
+/// Hello 1.0 is installed, and an upgrade to `new` took it away. A file of the
+/// user, which the test gives back, is in the place of a folder of `new`.
+async fn an_upgrade_that_met_a_file(new: Package) -> (Computer, PathBuf) {
+    let two = package("two", "1.0");
+    let computer = Computer::new(&[package("hello", "1.0"), two.clone()]).await;
+    computer.ok(&["install", "hello", "two"]);
+    let own = computer.root.join("etc/hello");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, "my own file").unwrap();
+    let name = new.name.clone();
+    let new = new.file(".bottle/etc/hello/hello.conf", "new");
+    computer.serve(&[new, two]).await;
+    computer.age_list();
+
+    let upgrade = computer.rubrew(&["upgrade"]);
+    upgrade.ends(1);
+    let (reason, rest) = upgrade.err.split_once('\n').unwrap();
+    let problem = format!("RuBrew could not install {name}: ");
+    assert!(reason.starts_with(&problem), "{reason}");
+    assert_eq!(rest, not_complete("hello"));
+    assert_eq!(computer.ok(&["list"]).out, "two 1.0\n");
+    assert_eq!(names_in(&computer.root.join("Cellar")), ["two"]);
+    upgrade_says_it(&computer);
+    (computer, own)
+}
+
+#[tokio::test]
+async fn an_upgrade_that_fails_after_the_old_version_is_gone() {
+    // The last one is a new build of the same version.
+    for version in ["2.0", "1.0"] {
+        let (computer, own) = an_upgrade_that_met_a_file(package("hello", version)).await;
+        computer.rubrew(&["install", "hello"]).ends(1);
+        upgrade_says_it(&computer);
+        std::fs::remove_file(&own).unwrap();
+        computer.ok(&["install", "hello"]);
+        is_complete(&computer, version);
+        assert_eq!(computer.unfinished(), 0);
+
+        let (computer, _) = an_upgrade_that_met_a_file(package("hello", version)).await;
+        assert_eq!(computer.ok(&["remove", "hello"]).out, "Removed hello.\n");
+        assert_eq!(computer.unfinished(), 0);
+        assert_eq!(computer.ok(&["upgrade"]).out, CURRENT);
+    }
+}
+
+#[tokio::test]
+async fn an_upgrade_to_a_new_name_that_fails() {
+    for key in ["oldnames", "aliases"] {
+        let hi = package("hi", "2.0").listed(key, json!(["hello"]));
+        let (computer, own) = an_upgrade_that_met_a_file(hi).await;
+        std::fs::remove_file(&own).unwrap();
+        computer.ok(&["install", "hello"]);
+        assert_eq!(computer.ok(&["list"]).out, "hi 2.0\ntwo 1.0\n");
+        assert_eq!(computer.ok(&["upgrade"]).out, CURRENT);
+        assert_eq!(computer.unfinished(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_first_install_that_fails() {
+    let hello = package("hello", "1.0").file(".bottle/etc/hello/hello.conf", "new");
+    let computer = Computer::new(&[hello]).await;
+    computer.ok(&["list"]);
+    std::fs::create_dir_all(computer.root.join("etc")).unwrap();
+    std::fs::write(computer.root.join("etc/hello"), "my own file").unwrap();
+    let install = computer.rubrew(&["install", "hello"]);
+    install.ends(1);
+    let problem = "RuBrew could not install hello: ";
+    assert!(install.err.starts_with(problem), "{}", install.err);
+    assert_eq!(computer.unfinished(), 0);
+    nothing_is_left(&computer);
 }
 
 /// `change` meets a file of the user in the place of a link.

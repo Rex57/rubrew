@@ -247,6 +247,9 @@ impl Installer {
             }
         };
 
+        // What earlier changes, and the upgrade that comes here, did not finish.
+        let earlier = self.db.list_unfinished()?;
+
         // Post-install runs once everything is installed, in plan order, so
         // a step can rely on a dependency that is still downloading here.
         let positions: HashMap<String, usize> = plan
@@ -424,7 +427,8 @@ impl Installer {
         }
 
         for name in positions.keys() {
-            if let Err(e) = self.remove_leftovers(name) {
+            // The earlier notes stay until the package is complete or removed.
+            if let Err(e) = self.remove_leftovers_except(name, &earlier) {
                 fail(name, e);
             }
         }
@@ -523,9 +527,22 @@ impl Installer {
     /// Delete what unfinished changes left of a package: each version folder
     /// that has a note and no record. A note goes with its folder.
     fn remove_leftovers(&self, name: &str) -> Result<(), Error> {
+        self.remove_leftovers_except(name, &BTreeSet::new())
+    }
+
+    /// The same, but the versions with a note in `kept` stay as they are.
+    fn remove_leftovers_except(
+        &self,
+        name: &str,
+        kept: &BTreeSet<(String, String)>,
+    ) -> Result<(), Error> {
+        let token = formula_token(name);
         for version in self.unfinished_versions(name)? {
+            if kept.contains(&(token.to_string(), version.clone())) {
+                continue;
+            }
             self.remove_unrecorded(name, &version)?;
-            if !self.cellar.has_keg(formula_token(name), &version) {
+            if !self.cellar.has_keg(token, &version) {
                 self.db.note_finished(name, &version)?;
             }
         }
