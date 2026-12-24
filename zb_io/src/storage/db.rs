@@ -66,7 +66,7 @@ impl Database {
             return Err(Error::StoreCorruption {
                 message: format!(
                     "database schema version {} is newer than supported version {}. \
-                     Please upgrade zerobrew",
+                     Please upgrade the program",
                     current_version,
                     Self::SCHEMA_VERSION
                 ),

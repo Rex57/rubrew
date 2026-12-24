@@ -1,0 +1,24 @@
+[package]
+name = "rb_cli"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[[bin]]
+name = "rubrew"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+tokio.workspace = true
+zb_core = { path = "../../zb_core" }
+zb_io = { path = "../../zb_io" }
+
+[dev-dependencies]
+flate2.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+wiremock.workspace = true

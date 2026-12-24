@@ -49,8 +49,12 @@ impl ParallelDownloader {
     }
 
     pub fn with_concurrency(blob_cache: BlobCache, concurrency: usize) -> Self {
+        Self::with_downloader(Downloader::new(blob_cache), concurrency)
+    }
+
+    pub fn with_downloader(downloader: Downloader, concurrency: usize) -> Self {
         Self {
-            downloader: Arc::new(Downloader::new(blob_cache)),
+            downloader: Arc::new(downloader),
             semaphore: Arc::new(Semaphore::new(concurrency)),
             inflight: Arc::new(Mutex::new(HashMap::new())),
         }

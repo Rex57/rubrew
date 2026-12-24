@@ -8,6 +8,12 @@ use zb_core::{
 use super::{InstallPlan, Installer, PlanFailure, PlannedInstall};
 
 impl Installer {
+    /// The name that `requested` (a name, alias or old name) is recorded under.
+    pub async fn package_name(&self, requested: &str) -> Result<String, Error> {
+        let formula = self.api_client.get_formula(requested).await?;
+        Ok(install_name_for(requested, &formula))
+    }
+
     pub async fn plan(&self, names: &[String]) -> Result<InstallPlan, Error> {
         self.plan_with_options(names, false).await
     }

@@ -20,7 +20,9 @@ use crate::cellar::link::Linker;
 use crate::cellar::materialize::Cellar;
 use crate::network::api::ApiClient;
 use crate::network::cache::ApiCache;
-use crate::network::download::{DownloadProgressCallback, DownloadRequest, ParallelDownloader};
+use crate::network::download::{
+    DownloadProgressCallback, DownloadRequest, Downloader, ParallelDownloader,
+};
 use crate::progress::{InstallProgress, ProgressCallback};
 use crate::storage::blob::BlobCache;
 use crate::storage::db::Database;
@@ -437,6 +439,22 @@ pub fn create_installer(
     prefix: &Path,
     concurrency: usize,
 ) -> Result<Installer, Error> {
+    let api_client = match std::env::var("ZEROBREW_API_URL") {
+        Ok(url) => ApiClient::with_base_url(url)?,
+        Err(_) => ApiClient::new(),
+    };
+    create_installer_with(root, prefix, concurrency, api_client, "zerobrew/0.1")
+}
+
+/// Like [`create_installer`], for a program that brings its own server
+/// address and name. `user_agent` goes with each package download.
+pub fn create_installer_with(
+    root: &Path,
+    prefix: &Path,
+    concurrency: usize,
+    api_client: ApiClient,
+    user_agent: &str,
+) -> Result<Installer, Error> {
     if !root.exists() {
         fs::create_dir_all(root).map_err(|e| {
             if e.kind() == std::io::ErrorKind::PermissionDenied {
@@ -466,11 +484,7 @@ pub fn create_installer(
     let api_cache =
         ApiCache::open(&api_cache_path).map_err(Error::store("failed to open API cache"))?;
 
-    let api_client = match std::env::var("ZEROBREW_API_URL") {
-        Ok(url) => ApiClient::with_base_url(url)?,
-        Err(_) => ApiClient::new(),
-    }
-    .with_cache(api_cache);
+    let api_client = api_client.with_cache(api_cache);
 
     let blob_cache =
         BlobCache::new(&root.join("cache")).map_err(Error::store("failed to create blob cache"))?;
@@ -484,7 +498,10 @@ pub fn create_installer(
     let locks_dir = root.join("locks");
     fs::create_dir_all(&locks_dir).map_err(Error::store("failed to create locks directory"))?;
 
-    let parallel_downloader = ParallelDownloader::with_concurrency(blob_cache, concurrency);
+    let parallel_downloader = ParallelDownloader::with_downloader(
+        Downloader::with_user_agent(blob_cache, user_agent),
+        concurrency,
+    );
 
     Ok(Installer {
         api_client,

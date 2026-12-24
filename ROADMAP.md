@@ -6,7 +6,8 @@ What comes next. Each milestone must pass its test before the next one starts.
 
 ## Now
 
-**Milestone 1: the safe core.** The owner said yes on 2026-12-24. The engine is in the repository; the `rubrew` command is next.
+**Milestone 1: the safe core.** The owner said yes on 2026-12-24. The engine and a first
+`rubrew` command (install, list, upgrade, remove) are in the repository. The checks that make it safe are next.
 
 ## Done
 

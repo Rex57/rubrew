@@ -1721,6 +1721,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rb_cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "tokio",
+ "wiremock",
+ "zb_core",
+ "zb_io",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"

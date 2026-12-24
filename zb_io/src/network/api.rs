@@ -157,20 +157,30 @@ impl ApiClient {
         }
         if !parsed.username().is_empty() || parsed.password().is_some() {
             return Err(Error::InvalidArgument {
-                message: "Bad ZEROBREW_API_URL configuration".to_string(),
+                message: "API base URL must not contain credentials".to_string(),
             });
         }
 
         Ok(Self::build_client(base_url))
     }
 
-    fn build_client(base_url: String) -> Self {
-        let client = reqwest::Client::builder()
-            .user_agent("zerobrew/0.1")
+    fn http_client(user_agent: &str) -> reqwest::Client {
+        reqwest::Client::builder()
+            .user_agent(user_agent)
             .pool_max_idle_per_host(20)
             .use_preconfigured_tls((*crate::network::tls::shared_tls_config()).clone())
             .build()
-            .expect("failed to build HTTP client");
+            .expect("failed to build HTTP client")
+    }
+
+    /// Send `user_agent` with each request instead of zerobrew's own.
+    pub fn with_user_agent(mut self, user_agent: &str) -> Self {
+        self.client = Self::http_client(user_agent);
+        self
+    }
+
+    fn build_client(base_url: String) -> Self {
+        let client = Self::http_client("zerobrew/0.1");
 
         Self {
             base_url,

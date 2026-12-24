@@ -61,8 +61,12 @@ pub struct Downloader {
 
 impl Downloader {
     pub fn new(blob_cache: BlobCache) -> Self {
+        Self::with_user_agent(blob_cache, "zerobrew/0.1")
+    }
+
+    pub fn with_user_agent(blob_cache: BlobCache, user_agent: &str) -> Self {
         let client = reqwest::Client::builder()
-            .user_agent("zerobrew/0.1")
+            .user_agent(user_agent)
             .use_preconfigured_tls((*shared_tls_config()).clone())
             .pool_max_idle_per_host(GLOBAL_DOWNLOAD_CONCURRENCY)
             .pool_idle_timeout(Duration::from_secs(90))
