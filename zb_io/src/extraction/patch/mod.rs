@@ -44,33 +44,49 @@ pub(crate) fn read_any_mode(path: &Path) -> io::Result<Vec<u8>> {
     }
 }
 
-/// Whether a file or a link in `folder` names the folder of a padded build. A
-/// file that `read` has no right to read may do so, and counts as one.
+/// Whether a file or a link in `folder` names the folder of a padded build.
+/// `read_denied` gets each file that there is no right to read, one at a time:
+/// two names of one file have the same mode. A file that it cannot read may
+/// name the folder, and counts as one that does.
 pub(crate) fn is_padded(
     folder: &Path,
-    read: fn(&Path) -> io::Result<Vec<u8>>,
+    read_denied: fn(&Path) -> io::Result<Vec<u8>>,
 ) -> Result<bool, Error> {
+    let names_it = |content: &[u8]| memmem::find(content, PADDED_BUILD_FOLDER).is_some();
     let entries = walkdir::WalkDir::new(folder)
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(Error::store("failed to read an unpacked package"))?;
-    entries
+    let checked = entries
         .par_iter()
         .map(|entry| {
             let content = if entry.path_is_symlink() {
                 fs::read_link(entry.path()).map(|to| to.into_os_string().into_encoded_bytes())
             } else if entry.file_type().is_file() {
-                read(entry.path())
+                fs::read(entry.path())
             } else {
-                return Ok(false);
+                return Ok(Some(false));
             };
             match content {
-                Ok(content) => Ok(memmem::find(&content, PADDED_BUILD_FOLDER).is_some()),
-                Err(e) if e.kind() == ErrorKind::PermissionDenied => Ok(true),
+                Ok(content) => Ok(Some(names_it(&content))),
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => Ok(None),
                 Err(e) => Err(Error::store("failed to read an unpacked file")(e)),
             }
         })
-        .try_reduce(|| false, |a, b| Ok(a || b))
+        .collect::<Result<Vec<_>, _>>()?;
+    if checked.contains(&Some(true)) {
+        return Ok(true);
+    }
+    for (entry, _) in entries.iter().zip(checked).filter(|(_, c)| c.is_none()) {
+        match read_denied(entry.path()) {
+            Ok(content) if !names_it(&content) => {}
+            Err(e) if e.kind() != ErrorKind::PermissionDenied => {
+                return Err(Error::store("failed to read an unpacked file")(e));
+            }
+            _ => return Ok(true),
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -82,9 +98,27 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("secret");
         fs::write(&file, "text").unwrap();
-        let denied = |_: &Path| Err(ErrorKind::PermissionDenied.into());
-        assert!(is_padded(folder.path(), denied).unwrap());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(is_padded(folder.path(), |path| fs::read(path)).unwrap());
         assert!(!is_padded(folder.path(), read_any_mode).unwrap());
+    }
+
+    #[test]
+    fn one_unreadable_file_with_many_names() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("secret");
+        fs::write(&file, "text").unwrap();
+        for n in 0..20 {
+            fs::hard_link(&file, folder.path().join(n.to_string())).unwrap();
+        }
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        for _ in 0..200 {
+            assert!(!is_padded(folder.path(), read_any_mode).unwrap());
+            assert_eq!(
+                fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
+                0
+            );
+        }
     }
 
     /// Only reads. Run it with `cargo test -p zb_io real_packages -- --ignored`.
