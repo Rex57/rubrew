@@ -183,6 +183,10 @@ async fn open_package_list(installer: &Installer) -> bool {
             );
             false
         }
+        Err(e @ Error::DamagedList) => {
+            complain!("{}", sentence("", &e));
+            false
+        }
         Err(e) => {
             complain!("RuBrew cannot get Homebrew's package list: {e}");
             false
@@ -270,6 +274,7 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 complain!("{} RuBrew leaves {name} as it is.", sentence("", &e));
                 continue;
             }
+            Err(e @ Error::DamagedList) => return Err(e),
             Err(e) => {
                 let problem = format!("RuBrew could not check {name}");
                 complain!("{}", sentence(&problem, &e));
@@ -290,6 +295,7 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 );
                 ok &= report(result);
             }
+            Err(e @ Error::DamagedList) => return Err(e),
             Err(e) => {
                 let problem = format!("RuBrew could not upgrade {name}");
                 complain!("{}", sentence(&problem, &e));
@@ -359,6 +365,9 @@ fn sentence(problem: &str, error: &Error) -> String {
         Error::UnsupportedBottle { name } => {
             format!("RuBrew has no ready-made build of {name} for this computer.")
         }
+        Error::DamagedList => "RuBrew's copy of the package list was damaged. RuBrew removed \
+                               it. Run the command again."
+            .into(),
         other => format!("{problem}: {other}"),
     }
 }

@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::checksum::verify_sha256_bytes;
-use crate::network::cache::{ApiCache, CacheEntry, IndexEntry, IndexMeta};
+use crate::network::cache::{ApiCache, CacheEntry, IndexEntry, IndexMeta, is_damage};
 use crate::network::signature;
 use crate::network::suggest::rank_formula_suggestions;
 use crate::network::tap_formula::{parse_tap_formula_ref, parse_tap_formula_ruby};
@@ -398,11 +398,12 @@ impl ApiClient {
         if self.ensure_index().await
             && let Some(cache) = &self.cache
         {
-            if let Some(body) = cache.index_formula(name) {
+            let index_error = |e| self.index_error(cache, "failed to read the formula index", e);
+            if let Some(body) = cache.index_formula(name).map_err(index_error)? {
                 return parse_body(body);
             }
-            if let Some(canonical) = cache.index_alias(name) {
-                if let Some(body) = cache.index_formula(&canonical) {
+            if let Some(canonical) = cache.index_alias(name).map_err(index_error)? {
+                if let Some(body) = cache.index_formula(&canonical).map_err(index_error)? {
                     return parse_body(body);
                 }
                 lookup = canonical;
@@ -432,18 +433,41 @@ impl ApiClient {
             });
         }
         self.signed_list().await?;
-        let body = self
-            .cache
-            .as_ref()
-            .and_then(|cache| {
-                cache
-                    .index_formula(name)
-                    .or_else(|| cache.index_formula(&cache.index_alias(name)?))
-            })
-            .ok_or_else(|| Error::MissingFormula {
-                name: name.to_string(),
-            })?;
-        serde_json::from_str(&body).map_err(Error::network("failed to parse formula JSON"))
+        let missing = || Error::MissingFormula {
+            name: name.to_string(),
+        };
+        let cache = self.cache.as_ref().ok_or_else(missing)?;
+        let index_error = |e| self.index_error(cache, "failed to read the formula index", e);
+        let mut body = cache.index_formula(name).map_err(index_error)?;
+        if body.is_none()
+            && let Some(canonical) = cache.index_alias(name).map_err(index_error)?
+        {
+            body = cache.index_formula(&canonical).map_err(index_error)?;
+        }
+        serde_json::from_str(&body.ok_or_else(missing)?).map_err(|e| {
+            if e.is_data() {
+                Error::network("failed to parse formula JSON")(e)
+            } else {
+                // It was JSON when it was stored, and SQLite does not check the text.
+                Self::remove_damaged(cache)
+            }
+        })
+    }
+
+    /// An error from the stored index. The signed list is only a copy: a
+    /// damaged one is deleted, so that the next command gets a new one.
+    fn index_error(&self, cache: &ApiCache, context: &str, error: rusqlite::Error) -> Error {
+        if self.signed && is_damage(&error) {
+            return Self::remove_damaged(cache);
+        }
+        Error::store(context)(error)
+    }
+
+    fn remove_damaged(cache: &ApiCache) -> Error {
+        match cache.remove() {
+            Ok(()) => Error::DamagedList,
+            Err(e) => Error::file("failed to delete the damaged package list")(e),
+        }
     }
 
     /// Make sure that there is a package list with a good signature, a new
@@ -455,6 +479,7 @@ impl ApiClient {
                 match (self.refresh_index(false).await, self.index_meta()) {
                     (Ok(()), Some(_)) => Ok(None),
                     (Ok(()), None) => Err(Error::BadSignature),
+                    (Err(Error::DamagedList), _) => Err(Error::DamagedList),
                     (Err(reason), Some(meta)) => Ok(Some(OldList {
                         fetched_at: meta.fetched_at,
                         reason,
@@ -486,10 +511,11 @@ impl ApiClient {
         let cache = self.cache.as_ref()?;
         let body = cache
             .index_formula(name)
+            .ok()
+            .flatten()
             .or_else(|| {
-                cache
-                    .index_alias(name)
-                    .and_then(|canonical| cache.index_formula(&canonical))
+                let canonical = cache.index_alias(name).ok()??;
+                cache.index_formula(&canonical).ok()?
             })
             .or_else(|| {
                 if self.signed {
@@ -605,7 +631,7 @@ impl ApiClient {
         if response.status() == reqwest::StatusCode::NOT_MODIFIED && meta.is_some() {
             cache
                 .touch_index(unix_now())
-                .map_err(Error::store("failed to update the formula index"))?;
+                .map_err(|e| self.index_error(cache, "failed to update the formula index", e))?;
             debug!("formula index is current");
             return Ok(());
         }
@@ -639,7 +665,7 @@ impl ApiClient {
         }
         let count = cache
             .replace_index(index_entries(&body)?, &new_meta)
-            .map_err(Error::store("failed to store the formula index"))?;
+            .map_err(|e| self.index_error(cache, "failed to store the formula index", e))?;
         debug!(count, "formula index refreshed");
         Ok(())
     }
@@ -1527,6 +1553,7 @@ end
                 .as_ref()
                 .unwrap()
                 .index_formula("gone")
+                .unwrap()
                 .is_none()
         );
     }

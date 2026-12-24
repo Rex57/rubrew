@@ -40,6 +40,8 @@ pub enum Error {
     },
     /// The package list has no good signature of a trusted key.
     BadSignature,
+    /// The stored package list was damaged. It is deleted.
+    DamagedList,
     DependencyCycle {
         cycle: Vec<String>,
     },
@@ -105,6 +107,7 @@ impl fmt::Display for Error {
             }
             Error::UnsupportedCask { name } => write!(f, "'{name}' is not supported"),
             Error::BadSignature => write!(f, "the package list failed the signature check"),
+            Error::DamagedList => write!(f, "the stored package list was damaged and is deleted"),
             Error::DependencyCycle { cycle } => {
                 let rendered = cycle.join(" -> ");
                 write!(f, "dependency cycle detected: {rendered}")

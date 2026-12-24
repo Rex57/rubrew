@@ -19,7 +19,7 @@ use tracing::warn;
 use crate::cellar::link::Linker;
 use crate::cellar::materialize::Cellar;
 use crate::network::api::{ApiClient, OldList};
-use crate::network::cache::ApiCache;
+use crate::network::cache::{self, ApiCache};
 use crate::network::download::{
     DownloadProgressCallback, DownloadRequest, Downloader, ParallelDownloader,
 };
@@ -535,8 +535,10 @@ fn open_installer(
     } else {
         "cache/api-cache.sqlite"
     });
-    let api_cache =
-        ApiCache::open(&api_cache_path).map_err(Error::store("failed to open API cache"))?;
+    let locks_dir = root.join("locks");
+    fs::create_dir_all(&locks_dir).map_err(Error::store("failed to create locks directory"))?;
+    let api_cache = open_api_cache(&api_cache_path, &locks_dir)
+        .map_err(Error::store("failed to open API cache"))?;
 
     let api_client = api_client.with_cache(api_cache);
 
@@ -548,9 +550,6 @@ fn open_installer(
         Cellar::new_at(prefix.join("Cellar")).map_err(Error::store("failed to create cellar"))?;
     let linker = Linker::new(prefix).map_err(Error::store("failed to create linker"))?;
     let db = Database::open(&root.join("db/zb.sqlite3"))?;
-
-    let locks_dir = root.join("locks");
-    fs::create_dir_all(&locks_dir).map_err(Error::store("failed to create locks directory"))?;
 
     let parallel_downloader = ParallelDownloader::with_downloader(
         Downloader::with_user_agent(blob_cache, user_agent),
@@ -569,6 +568,27 @@ fn open_installer(
         permit: Weak::new(),
         cache_dir: root.join("cache"),
     })
+}
+
+/// Open the cache, with a new file in the place of a damaged one. Another
+/// program that changes something may use the file: then it stays, and this
+/// installer works without it.
+fn open_api_cache(path: &Path, locks_dir: &Path) -> Result<ApiCache, rusqlite::Error> {
+    let damaged =
+        |opened: &Result<ApiCache, rusqlite::Error>| opened.as_ref().is_err_and(cache::is_damage);
+    let mut opened = ApiCache::open(path);
+    if damaged(&opened) {
+        let lock = File::create(locks_dir.join("install.lock"));
+        if !lock.as_ref().is_ok_and(|lock| lock.try_lock().is_ok()) {
+            return ApiCache::in_memory();
+        }
+        // The program that had the lock may have made a new one.
+        opened = ApiCache::open(path);
+        if damaged(&opened) && cache::remove_file(path).is_ok() {
+            opened = ApiCache::open(path);
+        }
+    }
+    opened
 }
 
 #[cfg(test)]

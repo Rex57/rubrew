@@ -1,4 +1,5 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
+use std::io;
 use std::path::Path;
 
 pub struct ApiCache {
@@ -39,6 +40,27 @@ pub struct IndexMeta {
     pub signed_by: Option<String>,
 }
 
+/// Whether `error` means that the file itself is damaged.
+pub(crate) fn is_damage(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+    )
+}
+
+/// Delete a cache file. Its journals go first: a new file must not get them.
+pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
+    for suffix in ["-journal", "-wal", "-shm", ""] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 impl ApiCache {
     const SCHEMA_VERSION: u32 = 2;
 
@@ -52,6 +74,13 @@ impl ApiCache {
         let conn = Connection::open_in_memory()?;
         Self::migrate(&conn)?;
         Ok(Self { conn })
+    }
+
+    /// Delete the file of this cache. What is open stays readable.
+    pub(crate) fn remove(&self) -> io::Result<()> {
+        self.conn
+            .path()
+            .map_or(Ok(()), |path| remove_file(path.as_ref()))
     }
 
     fn get_schema_version(conn: &Connection) -> Result<u32, rusqlite::Error> {
@@ -225,7 +254,7 @@ impl ApiCache {
     }
 
     /// The JSON of the formula called `name`, if the index has it.
-    pub fn index_formula(&self, name: &str) -> Option<String> {
+    pub fn index_formula(&self, name: &str) -> Result<Option<String>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT body FROM formulas WHERE name = ?1",
@@ -233,12 +262,10 @@ impl ApiCache {
                 |row| row.get(0),
             )
             .optional()
-            .ok()
-            .flatten()
     }
 
     /// The formula an alias or old name points at.
-    pub fn index_alias(&self, alias: &str) -> Option<String> {
+    pub fn index_alias(&self, alias: &str) -> Result<Option<String>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT name FROM formula_aliases WHERE alias = ?1",
@@ -246,8 +273,6 @@ impl ApiCache {
                 |row| row.get(0),
             )
             .optional()
-            .ok()
-            .flatten()
     }
 
     /// Every name the index knows: formulas first, then aliases.
@@ -342,7 +367,7 @@ mod tests {
     fn index_round_trips_formulas_aliases_and_meta() {
         let cache = ApiCache::in_memory().unwrap();
         assert!(cache.index_meta().is_none());
-        assert!(cache.index_formula("jq").is_none());
+        assert!(cache.index_formula("jq").unwrap().is_none());
 
         let meta = IndexMeta {
             etag: Some("\"v1\"".into()),
@@ -372,11 +397,14 @@ mod tests {
         assert_eq!(cache.index_formula_count().unwrap(), 2);
         assert_eq!(cache.index_meta(), Some(meta));
         assert_eq!(
-            cache.index_formula("jq").as_deref(),
+            cache.index_formula("jq").unwrap().as_deref(),
             Some(r#"{"name":"jq"}"#)
         );
-        assert_eq!(cache.index_alias("pkg-config").as_deref(), Some("pkgconf"));
-        assert_eq!(cache.index_alias("pkgconf"), None);
+        assert_eq!(
+            cache.index_alias("pkg-config").unwrap().as_deref(),
+            Some("pkgconf")
+        );
+        assert_eq!(cache.index_alias("pkgconf").unwrap(), None);
         assert_eq!(
             cache.index_names().unwrap(),
             ["jq", "pkgconf", "pkg-config", "pkgconfig"]
@@ -398,8 +426,8 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(cache.index_formula("pkgconf").is_none());
-        assert!(cache.index_alias("pkg-config").is_none());
+        assert!(cache.index_formula("pkgconf").unwrap().is_none());
+        assert!(cache.index_alias("pkg-config").unwrap().is_none());
         assert_eq!(cache.index_meta().unwrap().etag, None);
         assert_eq!(cache.index_meta().unwrap().fetched_at, 2000);
 
