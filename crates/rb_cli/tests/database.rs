@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, TransactionBehavior};
-use support::{Computer, Package, Run, names_in, package, snapshot};
+use support::{Computer, Package, Run, names_in, package, says_it_waits, snapshot};
 use zb_core::Error;
 use zb_io::{Installer, create_signed_installer};
 
@@ -201,21 +201,14 @@ async fn the_database_is_lost_while_a_command_waits() {
         .await;
     let mut first = computer.start(&["install", "slow"]);
     computer.wait_for_download(&slow).await;
-    let second = computer.start(&["install", "three"]);
-    std::thread::sleep(Duration::from_millis(700));
+    let mut second = computer.start(&["install", "three"]);
+    says_it_waits(&mut second);
 
     std::fs::remove_file(database(&computer)).unwrap();
     first.kill().unwrap();
     first.wait().unwrap();
 
-    let second: Run = second.wait_with_output().unwrap().into();
-    let (waits, stop) = second.err.split_once('\n').unwrap();
-    assert!(waits.starts_with("Another RuBrew command"), "{waits}");
-    let stop = Run {
-        err: stop.into(),
-        ..second
-    };
-    is_the_stop(&computer, &stop);
+    is_the_stop(&computer, &second.wait_with_output().unwrap().into());
     assert!(!database(&computer).exists());
     assert_eq!(names_in(&computer.root.join("Cellar")), ["hello", "two"]);
 }

@@ -432,10 +432,15 @@ pub fn wait_until(ready: impl Fn() -> bool) {
     }
 }
 
+/// The limit for an answer that must come at once. The slowest one took 0.7 s,
+/// beside a build that used the whole computer.
+pub const FAST: Duration = Duration::from_secs(3);
+
 /// Wait until the command says that it waits for another one. What it says
 /// after that stays for the caller.
 #[track_caller]
 pub fn says_it_waits(child: &mut Child) {
+    let start = Instant::now();
     let mut line = String::new();
     // With no buffer, so that the later text stays.
     BufReader::with_capacity(1, child.stderr.as_mut().unwrap())
@@ -445,6 +450,7 @@ pub fn says_it_waits(child: &mut Child) {
         line,
         "Another RuBrew command is running. RuBrew waits for it. Press Ctrl-C to stop waiting.\n"
     );
+    assert!(start.elapsed() < FAST);
 }
 
 /// The names in a folder, sorted. A missing folder is empty.

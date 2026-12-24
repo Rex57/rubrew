@@ -2,13 +2,15 @@
 
 mod support;
 
-use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
-use support::{Computer, Package, Run, TEST_KEY_ID, names_in, package, protected, sign, test_key};
+use support::{
+    Computer, Package, Run, TEST_KEY_ID, names_in, package, protected, says_it_waits, sign,
+    test_key,
+};
 
 const DAMAGED: &str = "RuBrew's copy of the package list was damaged. RuBrew removed it. \
                        Run the command again.\n";
@@ -137,17 +139,8 @@ async fn a_damaged_list_is_not_deleted_while_another_command_runs() {
 async fn after_a_wait(computer: &Computer, args: &[&str], change: impl Fn(&Computer)) -> Run {
     let lock = std::fs::File::create(computer.root.join("locks/install.lock")).unwrap();
     lock.lock().unwrap();
-    let mut second = computer
-        .command(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut waits = String::new();
-    BufReader::with_capacity(1, second.stderr.as_mut().unwrap())
-        .read_line(&mut waits)
-        .unwrap();
-    assert!(waits.starts_with("Another RuBrew command"), "{waits}");
+    let mut second = computer.start(args);
+    says_it_waits(&mut second);
     change(computer);
     drop(lock);
     second.wait_with_output().unwrap().into()

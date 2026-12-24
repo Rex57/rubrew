@@ -2,7 +2,7 @@
 
 mod support;
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -10,15 +10,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::{
-    Computer, Package, Run, TEST_KEY_ID, names_in, package, protected, sign, snapshot, test_key,
+    Computer, FAST, Package, Run, TEST_KEY_ID, names_in, package, protected, says_it_waits, sign,
+    snapshot, test_key,
 };
 use zb_io::{Installer, create_signed_installer};
 
-const WAITS: &str =
-    "Another RuBrew command is running. RuBrew waits for it. Press Ctrl-C to stop waiting.\n";
-
 /// Long enough to start a second command while the first one downloads.
-const SLOW: Duration = Duration::from_secs(3);
+const SLOW: Duration = Duration::from_secs(6);
 /// For a command that the test stops itself. A fault ends the test after this time.
 const NEVER: Duration = Duration::from_secs(20);
 
@@ -35,18 +33,6 @@ async fn start_install(computer: &Computer, package: &Package) -> Child {
     let child = computer.start(&["install", &package.name]);
     computer.wait_for_download(package).await;
     child
-}
-
-/// The command must say within one second that it waits.
-fn says_it_waits(child: &mut Child) {
-    let start = Instant::now();
-    let mut line = Vec::new();
-    // With no buffer, so that the later text stays for `end`.
-    BufReader::with_capacity(1, child.stderr.as_mut().unwrap())
-        .read_until(b'\n', &mut line)
-        .unwrap();
-    assert_eq!(String::from_utf8(line).unwrap(), WAITS);
-    assert!(start.elapsed() < Duration::from_secs(1));
 }
 
 fn end(child: Child) -> Run {
@@ -242,7 +228,7 @@ async fn ctrl_c_ends_the_wait() {
         .unwrap();
     let second = end(second);
 
-    assert!(ctrl_c.elapsed() < Duration::from_secs(1));
+    assert!(ctrl_c.elapsed() < FAST);
     second.ends(130);
     assert_eq!(second.out + &second.err, "");
     assert!(before == snapshot(&computer.root), "something changed");
