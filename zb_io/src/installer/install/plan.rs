@@ -197,7 +197,11 @@ impl Installer {
     /// instead, as Homebrew does for a non-default prefix.
     fn select_pourable_bottle(&self, formula: &Formula) -> Result<SelectedBottle, Error> {
         let bottle = select_bottle(formula)?;
-        if cfg!(target_os = "macos") && !bottle.is_pourable_into(&self.prefix) {
+        // An unknown format is refused later, with an error of its own.
+        if cfg!(target_os = "macos")
+            && bottle.has_known_format()
+            && !bottle.is_pourable_into(&self.prefix)
+        {
             warn!(
                 formula = %formula.name,
                 cellar = bottle.cellar.as_deref().unwrap_or_default(),

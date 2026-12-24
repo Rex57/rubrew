@@ -245,6 +245,12 @@ async fn install(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 format!("RuBrew could not install {}", missing.join(", "))
             };
             complain!("{}", sentence(&problem, &e));
+            if let Error::UnknownFormat { name } = &e {
+                let others: Vec<String> = missing.into_iter().filter(|m| m != name).collect();
+                if !others.is_empty() {
+                    complain!("RuBrew also did not install {}.", others.join(", "));
+                }
+            }
             Ok(false)
         }
     }
@@ -307,8 +313,8 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 );
                 ok &= report(result);
             }
-            // A package that it needs has no build.
-            Err(e @ Error::UnsupportedBottle { .. }) if all => {
+            // A package that it needs has no build, or one of them is in a new format.
+            Err(e @ (Error::UnsupportedBottle { .. } | Error::UnknownFormat { .. })) if all => {
                 complain!("{} RuBrew leaves {name} as it is.", sentence("", &e));
                 all_current = false;
             }
@@ -382,6 +388,9 @@ fn sentence(problem: &str, error: &Error) -> String {
         Error::UnsupportedBottle { name } => {
             format!("RuBrew has no ready-made build of {name} for this computer.")
         }
+        Error::UnknownFormat { name } => format!(
+            "RuBrew cannot install {name}: it has a package format that this version does not know."
+        ),
         Error::DamagedList => "RuBrew's copy of the package list was damaged. RuBrew removed \
                                it. Run the command again."
             .into(),

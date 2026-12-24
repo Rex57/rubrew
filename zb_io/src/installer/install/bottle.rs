@@ -258,6 +258,14 @@ impl BottleJob {
             build_prefix: bottle.build_prefix().to_string(),
         }
     }
+
+    pub(super) fn request(&self) -> DownloadRequest {
+        DownloadRequest::new(
+            self.url.clone(),
+            self.sha256.clone(),
+            self.formula_name.clone(),
+        )
+    }
 }
 
 /// Unpack and relocate a bottle while it downloads. The entry is published
@@ -335,13 +343,10 @@ pub(super) async fn prepare_bottle(
                         "corrupted download detected; retrying"
                     );
 
-                    let request = DownloadRequest::new(
-                        job.url.clone(),
-                        job.sha256.clone(),
-                        job.formula_name.clone(),
-                    );
-
-                    match downloader.download_single(request, progress.clone()).await {
+                    match downloader
+                        .download_single(job.request(), progress.clone())
+                        .await
+                    {
                         Ok(new_path) => blob_path = new_path,
                         Err(e) => {
                             last_error = Some(e);

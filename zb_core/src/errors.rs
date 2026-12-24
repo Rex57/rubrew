@@ -12,6 +12,10 @@ pub enum Error {
     UnsupportedBottle {
         name: String,
     },
+    /// The bottle is in a format that this version cannot install correctly.
+    UnknownFormat {
+        name: String,
+    },
     ChecksumMismatch {
         expected: String,
         actual: String,
@@ -78,6 +82,7 @@ impl fmt::Display for Error {
             Error::UnsupportedBottle { name } => {
                 write!(f, "unsupported bottle for formula '{name}'")
             }
+            Error::UnknownFormat { name } => write!(f, "'{name}' has an unknown package format"),
             Error::ChecksumMismatch { expected, actual } => {
                 write!(f, "checksum mismatch (expected {expected}, got {actual})")
             }

@@ -245,7 +245,23 @@ impl Installer {
             return Ok(ExecuteResult::default());
         }
 
-        for item in bottle_items.iter().chain(&source_items) {
+        let mut error: Option<Error> = None;
+        // Not installed, so the packages that need them are not installed either.
+        let mut failed: Vec<&PlannedInstall> = Vec::new();
+
+        let mut bottles: Vec<&PlannedInstall> = Vec::with_capacity(bottle_items.len());
+        for item in &bottle_items {
+            if let Err(e) = refuse_unknown_format(item) {
+                error = Some(e);
+                failed.push(item);
+            } else if needs_one_of(item, &failed) {
+                failed.push(item);
+            } else {
+                bottles.push(item);
+            }
+        }
+
+        for item in bottles.iter().copied().chain(&source_items) {
             let name = &item.install_name;
             self.db.note_unfinished(name)?;
             if self.db.get_installed(name).is_none() {
@@ -257,20 +273,15 @@ impl Installer {
 
         let mut installed = 0usize;
         let mut finished: Vec<&PlannedInstall> = Vec::new();
-        let mut error: Option<Error> = None;
 
-        if !bottle_items.is_empty() {
-            let requests: Vec<DownloadRequest> = bottle_items
+        if !bottles.is_empty() {
+            let requests: Vec<DownloadRequest> = bottles
                 .iter()
                 .enumerate()
                 .map(|(index, item)| {
                     let job = BottleJob::new(index, item);
-                    let request = DownloadRequest::new(
-                        job.url.clone(),
-                        job.sha256.clone(),
-                        job.formula_name.clone(),
-                    );
-                    request.with_consumer(stream_into_store(&self.store, &self.cellar, job))
+                    job.request()
+                        .with_consumer(stream_into_store(&self.store, &self.cellar, job))
                 })
                 .collect();
 
@@ -291,6 +302,9 @@ impl Installer {
             let prepare_limit = Arc::new(Semaphore::new(ConcurrencyLimits::default().materialize));
             let mut preparing = FuturesUnordered::new();
             let mut downloads_open = true;
+            // In the order of the plan, where a package comes after what it needs.
+            let mut entries: Vec<Option<PathBuf>> = vec![None; bottles.len()];
+            let mut next = 0;
 
             while downloads_open || !preparing.is_empty() {
                 tokio::select! {
@@ -298,7 +312,7 @@ impl Installer {
                         None => downloads_open = false,
                         Some(Err(e)) => error = Some(e),
                         Some(Ok(download)) => {
-                            let job = BottleJob::new(download.index, &bottle_items[download.index]);
+                            let job = BottleJob::new(download.index, bottles[download.index]);
                             report(InstallProgress::UnpackStarted {
                                 name: job.formula_name.clone(),
                             });
@@ -324,15 +338,7 @@ impl Installer {
                         }
                     },
                     Some(joined) = preparing.next() => match joined {
-                        Ok((index, Ok(entry))) => {
-                            match self.finish_bottle_item(&bottle_items[index], &entry, link, &report) {
-                                Ok(()) => {
-                                    installed += 1;
-                                    finished.push(&bottle_items[index]);
-                                }
-                                Err(e) => error = Some(e),
-                            }
-                        }
+                        Ok((index, Ok(entry))) => entries[index] = Some(entry),
                         Ok((_, Err(e))) => error = Some(e),
                         Err(e) => {
                             error = Some(Error::ExecutionError {
@@ -341,10 +347,38 @@ impl Installer {
                         }
                     },
                 }
+
+                let all_ended = !downloads_open && preparing.is_empty();
+                while next < bottles.len() && (all_ended || entries[next].is_some()) {
+                    let item = bottles[next];
+                    match &entries[next] {
+                        Some(entry) if !needs_one_of(item, &failed) => {
+                            match self.finish_bottle_item(item, entry, link, &report) {
+                                Ok(()) => {
+                                    installed += 1;
+                                    finished.push(item);
+                                }
+                                Err(e) => {
+                                    error = Some(e);
+                                    // With a record, only its links are missing.
+                                    if !self.is_installed(&item.install_name) {
+                                        failed.push(item);
+                                    }
+                                }
+                            }
+                        }
+                        _ => failed.push(item),
+                    }
+                    next += 1;
+                }
             }
         }
 
         for item in &source_items {
+            if needs_one_of(item, &failed) {
+                failed.push(item);
+                continue;
+            }
             let InstallMethod::Source(ref build_plan) = item.method else {
                 unreachable!()
             };
@@ -363,7 +397,7 @@ impl Installer {
                 }
                 Err(e) => {
                     error = Some(e);
-                    continue;
+                    failed.push(item);
                 }
             }
         }
@@ -488,6 +522,28 @@ impl Installer {
             );
         }
     }
+}
+
+/// For use before the bottle is downloaded. A padded bottle shows only in its
+/// files, see [`Cellar::relocate_extracted`].
+fn refuse_unknown_format(item: &PlannedInstall) -> Result<(), Error> {
+    match &item.method {
+        InstallMethod::Bottle(bottle) if !bottle.has_known_format() => Err(Error::UnknownFormat {
+            name: item.formula.name.clone(),
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn needs_one_of(item: &PlannedInstall, others: &[&PlannedInstall]) -> bool {
+    let from_source = matches!(item.method, InstallMethod::Source(_));
+    let needed = item.formula.install_dependencies(from_source);
+    others.iter().map(|other| &other.formula).any(|other| {
+        needed.iter().map(|name| formula_token(name)).any(|name| {
+            other.name == name
+                || (other.aliases.iter().chain(&other.oldnames)).any(|alias| alias == name)
+        })
+    })
 }
 
 pub fn create_installer(

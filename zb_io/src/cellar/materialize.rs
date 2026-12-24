@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use zb_core::Error;
 
+use crate::extraction::patch::is_padded;
 #[cfg(target_os = "linux")]
 use crate::extraction::patch::linux::patch_placeholders;
 
@@ -110,9 +111,9 @@ impl Cellar {
     }
 
     /// Rewrite the bottle unpacked at `extracted_root` so it runs from this
-    /// Cellar. `build_prefix` is the Homebrew prefix the bottle was built in;
-    /// see [`zb_core::SelectedBottle::build_prefix`]. Runs once per store
-    /// entry, before it is published.
+    /// Cellar, or refuse a padded one. `build_prefix` is the Homebrew prefix
+    /// the bottle was built in; see [`zb_core::SelectedBottle::build_prefix`].
+    /// Runs once per store entry, before it is published.
     pub fn relocate_extracted(
         &self,
         extracted_root: &Path,
@@ -120,6 +121,11 @@ impl Cellar {
         version: &str,
         build_prefix: &str,
     ) -> Result<(), Error> {
+        if is_padded(extracted_root)? {
+            return Err(Error::UnknownFormat {
+                name: name.to_string(),
+            });
+        }
         let content = find_bottle_content(extracted_root, name, version)?;
 
         #[cfg(target_os = "macos")]

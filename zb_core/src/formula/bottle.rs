@@ -43,6 +43,15 @@ impl SelectedBottle {
         }
     }
 
+    /// Whether this version knows how to pour the bottle: Homebrew's list has
+    /// had no other `cellar` values than these.
+    pub fn has_known_format(&self) -> bool {
+        match self.cellar.as_deref() {
+            None | Some(":any" | ":any_skip_relocation") => true,
+            Some(cellar) => cellar.starts_with('/') && cellar.ends_with("/Cellar"),
+        }
+    }
+
     fn pinned_cellar(&self) -> Option<&str> {
         self.cellar
             .as_deref()

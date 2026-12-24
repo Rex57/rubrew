@@ -39,6 +39,12 @@ pub struct Package {
     pub source_only: bool,
     /// The systems that it has a build for.
     pub builds: Vec<String>,
+    /// The placement value in the list.
+    pub cellar: String,
+    /// More files in the package: a path and what is in it.
+    pub files: Vec<(String, Vec<u8>)>,
+    /// Links in the package: a path and its target.
+    pub links: Vec<(String, String)>,
 }
 
 /// A package with one program, which prints its name and version.
@@ -51,6 +57,9 @@ pub fn package(name: &str, version: &str) -> Package {
         broken: false,
         source_only: false,
         builds: TAGS.iter().map(|tag| tag.to_string()).collect(),
+        cellar: ":any_skip_relocation".into(),
+        files: Vec::new(),
+        links: Vec::new(),
     }
 }
 
@@ -80,7 +89,22 @@ impl Package {
         self
     }
 
-    fn url_path(&self) -> String {
+    pub fn cellar(mut self, placement: &str) -> Self {
+        self.cellar = placement.into();
+        self
+    }
+
+    pub fn file(mut self, path: &str, content: impl Into<Vec<u8>>) -> Self {
+        self.files.push((path.into(), content.into()));
+        self
+    }
+
+    pub fn link(mut self, path: &str, target: &str) -> Self {
+        self.links.push((path.into(), target.into()));
+        self
+    }
+
+    pub fn url_path(&self) -> String {
         format!("/bottles/{}-{}.tar.gz", self.name, self.version)
     }
 
@@ -90,12 +114,22 @@ impl Package {
             flate2::Compression::fast(),
         ));
         let program = format!("#!/bin/sh\necho {} {}\n", self.name, self.version);
-        let mut header = tar::Header::new_gnu();
-        header.set_size(program.len() as u64);
-        header.set_mode(0o755);
-        let file = format!("{0}/{1}/bin/{0}", self.name, self.version);
-        tar.append_data(&mut header, file, program.as_bytes())
-            .unwrap();
+        let program = (format!("bin/{}", self.name), program.into_bytes());
+        for (path, content) in [&program].into_iter().chain(&self.files) {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            let path = format!("{}/{}/{path}", self.name, self.version);
+            tar.append_data(&mut header, path, content.as_slice())
+                .unwrap();
+        }
+        for (path, target) in &self.links {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            let path = format!("{}/{}/{path}", self.name, self.version);
+            tar.append_link(&mut header, path, target).unwrap();
+        }
         tar.into_inner().unwrap().finish().unwrap()
     }
 
@@ -119,7 +153,7 @@ impl Package {
             .iter()
             .map(|tag| {
                 let build = json!({
-                    "cellar": ":any_skip_relocation",
+                    "cellar": self.cellar,
                     // The same file for each system. The tag shows which one was chosen.
                     "url": format!("{server}{}?{tag}", self.url_path()),
                     "sha256": digest,

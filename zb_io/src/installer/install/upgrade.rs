@@ -2,17 +2,19 @@ use std::sync::Arc;
 
 use zb_core::{Error, InstallMethod};
 
-use super::{ExecuteResult, InstallPlan, Installer};
+use super::bottle::{BottleJob, prepare_bottle, stream_into_store};
+use super::{ExecuteResult, InstallPlan, Installer, refuse_unknown_format};
 use crate::network::download::{DownloadProgressCallback, DownloadRequest};
 use crate::progress::{InstallProgress, ProgressCallback};
 
 impl Installer {
     /// Upgrade an installed package to its latest version.
     ///
-    /// Bottle artifacts for the new version are fetched into the blob cache
-    /// *before* the old keg is removed, so a download failure leaves the
-    /// existing installation intact. Source-built upgrades have no
-    /// equivalent pre-build stage and still go through uninstall-first.
+    /// Bottle artifacts for the new version are fetched and unpacked into the
+    /// store *before* the old keg is removed, so a bottle that cannot be
+    /// downloaded or installed leaves the existing installation intact.
+    /// Source-built upgrades have no equivalent pre-build stage and still go
+    /// through uninstall-first.
     ///
     /// Uninstall-first on the link step is required either way: a fresh
     /// install would hit `LinkConflict` on the old version's symlinks and
@@ -46,8 +48,8 @@ impl Installer {
             .plan_with_options(&[name.to_string()], build_from_source)
             .await?;
 
-        // Fetch new bottles before touching the old install — a download
-        // failure here leaves the existing keg intact.
+        // Prepare new bottles before touching the old install — a failure
+        // here leaves the existing keg intact.
         self.prefetch_plan_bottles(&plan, progress.clone()).await?;
 
         self.uninstall_by_version(&permit, name, &old.version)?;
@@ -55,23 +57,28 @@ impl Installer {
         self.execute_inner(&permit, plan, link, progress).await
     }
 
-    /// Pre-download bottle artifacts in `plan` into the blob cache. No-op
+    /// Download the bottles in `plan` and unpack them into the store. No-op
     /// for source-only plans.
     async fn prefetch_plan_bottles(
         &self,
         plan: &InstallPlan,
         progress: Option<Arc<ProgressCallback>>,
     ) -> Result<(), Error> {
-        let requests: Vec<DownloadRequest> = plan
-            .items
+        let mut jobs = Vec::new();
+        for item in &plan.items {
+            refuse_unknown_format(item)?;
+            if matches!(item.method, InstallMethod::Bottle(_)) {
+                jobs.push(BottleJob::new(jobs.len(), item));
+            }
+        }
+        let requests: Vec<DownloadRequest> = jobs
             .iter()
-            .filter_map(|item| match &item.method {
-                InstallMethod::Bottle(bottle) => Some(DownloadRequest::new(
-                    bottle.url.clone(),
-                    bottle.sha256.clone(),
-                    item.formula.name.clone(),
-                )),
-                _ => None,
+            .map(|job| {
+                job.request().with_consumer(stream_into_store(
+                    &self.store,
+                    &self.cellar,
+                    job.clone(),
+                ))
             })
             .collect();
 
@@ -87,9 +94,18 @@ impl Installer {
 
         let mut rx = self
             .downloader
-            .download_streaming(requests, download_progress);
+            .download_streaming(requests, download_progress.clone());
         while let Some(result) = rx.recv().await {
-            result?;
+            let download = result?;
+            prepare_bottle(
+                self.store.clone(),
+                self.cellar.clone(),
+                self.downloader.clone(),
+                jobs[download.index].clone(),
+                download.blob_path,
+                download_progress.clone(),
+            )
+            .await?;
         }
         Ok(())
     }
