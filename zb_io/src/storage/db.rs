@@ -253,10 +253,16 @@ impl Database {
         Ok(kegs)
     }
 
-    /// Note, before its folder is there, that a package can be on the disk
-    /// with no record or no links.
+    /// Note, before its folder comes or its links go, that a package can be on
+    /// the disk with no record or no links.
     pub(crate) fn note_unfinished(&self, name: &str) -> Result<(), Error> {
-        note_unfinished(&self.conn, name)
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO unfinished VALUES (?1)",
+                params![formula_token(name)],
+            )
+            .map_err(Error::store("failed to note an unfinished package"))?;
+        Ok(())
     }
 
     /// Drop the note of a package that has its record.
@@ -420,15 +426,6 @@ impl Database {
     }
 }
 
-fn note_unfinished(conn: &Connection, name: &str) -> Result<(), Error> {
-    conn.execute(
-        "INSERT OR IGNORE INTO unfinished VALUES (?1)",
-        params![formula_token(name)],
-    )
-    .map_err(Error::store("failed to note an unfinished package"))?;
-    Ok(())
-}
-
 pub struct InstallTransaction<'a> {
     tx: Transaction<'a>,
 }
@@ -516,9 +513,6 @@ impl<'a> InstallTransaction<'a> {
                 |row| row.get(0),
             )
             .ok();
-
-        // Its folder goes after this record.
-        note_unfinished(&self.tx, name)?;
 
         // Remove installed keg record
         self.tx

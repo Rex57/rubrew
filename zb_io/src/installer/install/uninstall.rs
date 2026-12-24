@@ -19,6 +19,8 @@ impl Installer {
     ) -> Result<(), Error> {
         let keg_name = formula_token(name);
 
+        // Before the links go: until the folder is gone, the package is not whole.
+        self.db.note_unfinished(name)?;
         let keg_path = self.cellar.keg_path(keg_name, version);
         self.linker.unlink_keg(&keg_path)?;
 

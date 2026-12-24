@@ -231,8 +231,8 @@ fn start(computer: &Computer, args: &[&str]) -> std::process::Child {
         .unwrap()
 }
 
-/// Start the first install in a folder, and kill it hard when `ready`.
-fn kill_first_install(computer: &Computer, args: &[&str], ready: impl Fn() -> bool) {
+/// Start a command, and kill it hard when `ready`.
+fn kill_when(computer: &Computer, args: &[&str], ready: impl Fn() -> bool) {
     let mut child = start(computer, args);
     let begin = Instant::now();
     while !ready() {
@@ -255,7 +255,7 @@ fn hello_works(computer: &Computer) {
 #[tokio::test]
 async fn a_first_install_killed_after_the_download() {
     let computer = Computer::new(&[package("hello", "1.0")]).await;
-    kill_first_install(&computer, &["install", "hello"], || {
+    kill_when(&computer, &["install", "hello"], || {
         !names_in(&computer.root.join("cache/blobs")).is_empty()
     });
     hello_works(&computer);
@@ -308,7 +308,7 @@ async fn a_first_install_killed_after_the_package_folder() {
 async fn a_first_install_killed_after_the_record() {
     let slow = package("slow", "1.0").delay(Duration::from_secs(20));
     let computer = Computer::new(&[package("hello", "1.0"), slow]).await;
-    kill_first_install(&computer, &["install", "hello", "slow"], || {
+    kill_when(&computer, &["install", "hello", "slow"], || {
         computer.ok(&["list"]).out == "hello 1.0\n"
     });
     // The worst moment is before the links, and a test cannot stop it there.
@@ -396,4 +396,60 @@ async fn a_database_that_is_locked_is_not_damaged() {
     assert_eq!(run.code, Some(1));
     assert!(run.err.contains("locked"), "{}", run.err);
     assert!(!run.err.contains("damaged"), "{}", run.err);
+}
+
+/// Kill a command that removes hello when the links are gone and the record is
+/// not: the database never ends the removal of the record.
+async fn kill_after_the_links(computer: &Computer, args: &[&str]) {
+    Connection::open(database(computer))
+        .unwrap()
+        .execute_batch(
+            "CREATE VIEW endless AS WITH RECURSIVE n(i) AS
+                 (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n;
+             CREATE TRIGGER hold BEFORE DELETE ON installed_kegs
+                 BEGIN SELECT COUNT(*) FROM endless; END;",
+        )
+        .unwrap();
+    kill_when(computer, args, || {
+        !computer.root.join("bin/hello").is_symlink()
+    });
+    Connection::open(database(computer))
+        .unwrap()
+        .execute_batch("DROP TRIGGER hold; DROP VIEW endless")
+        .unwrap();
+    assert_eq!(computer.ok(&["list"]).out, "hello 1.0\n");
+}
+
+#[tokio::test]
+async fn a_remove_killed_after_the_links() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["install", "hello"]);
+    kill_after_the_links(&computer, &["remove", "hello"]).await;
+    hello_works(&computer);
+
+    computer.ok(&["install", "hello"]);
+    kill_after_the_links(&computer, &["remove", "hello"]).await;
+    computer.ok(&["remove", "hello"]);
+    assert_eq!(computer.ok(&["list"]).out, "No packages are installed.\n");
+    assert!(names_in(&computer.root.join("Cellar")).is_empty());
+}
+
+#[tokio::test]
+async fn an_upgrade_killed_after_the_links() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["install", "hello"]);
+    computer.serve(&[package("hello", "2.0")]).await;
+    computer.age_list();
+    kill_after_the_links(&computer, &["upgrade", "hello"]).await;
+
+    computer.ok(&["install", "hello"]);
+
+    assert_eq!(computer.program("hello").unwrap(), "hello 2.0");
+    computer.ok(&["remove", "hello"]);
+    assert!(
+        computer
+            .kegs("hello")
+            .iter()
+            .all(|version| version == "1.0")
+    );
 }
