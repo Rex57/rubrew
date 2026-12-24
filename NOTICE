@@ -17,3 +17,4 @@ Homebrew
   Licence:  BSD 2-Clause (LICENSE-HOMEBREW)
   Files:    zerobrew's source build shim and post-install runner come from
             Homebrew. Each such file says so at its top.
+            zb_io/src/network/homebrew-1.pem is Homebrew's public key.

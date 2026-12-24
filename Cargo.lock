@@ -1724,6 +1724,9 @@ dependencies = [
 name = "rb_cli"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "chrono",
  "clap",
  "flate2",
  "rusqlite",
@@ -3044,6 +3047,8 @@ name = "zb_io"
 version = "0.4.2"
 dependencies = [
  "arwen",
+ "aws-lc-rs",
+ "base64 0.23.1",
  "bytes",
  "flate2",
  "futures",

@@ -7,7 +7,7 @@ use std::{env, fs, io};
 
 use clap::{Parser, Subcommand};
 use zb_core::Error;
-use zb_io::{ApiClient, InstallProgress, Installer, ProgressCallback, create_installer_with};
+use zb_io::{InstallProgress, Installer, ProgressCallback, create_signed_installer};
 
 const USER_AGENT: &str = concat!("rubrew/", env!("CARGO_PKG_VERSION"));
 const DOWNLOADS_AT_ONCE: usize = 20;
@@ -70,7 +70,7 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
-            complain!("{}", sentence(&e));
+            complain!("{}", sentence("RuBrew stopped", &e));
             ExitCode::FAILURE
         }
     }
@@ -88,13 +88,21 @@ fn forget_zerobrew_settings() {
 
 /// Runs one command. `false` means that it already said what went wrong.
 async fn run(command: Command) -> Result<bool, Error> {
-    let root = folder()?;
-    let api = match env::var("RUBREW_API_URL") {
-        Ok(url) => ApiClient::with_base_url(url)?,
-        Err(_) => ApiClient::new(),
+    let root = match folder() {
+        Ok(root) => root,
+        Err(problem) => {
+            complain!("{problem}");
+            return Ok(false);
+        }
+    };
+    let server = env::var("RUBREW_API_URL").ok();
+    let mut installer =
+        create_signed_installer(&root, &root, DOWNLOADS_AT_ONCE, server, USER_AGENT)?;
+    if matches!(command, Command::Install { .. } | Command::Upgrade { .. })
+        && !open_package_list(&installer).await
+    {
+        return Ok(false);
     }
-    .with_user_agent(USER_AGENT);
-    let mut installer = create_installer_with(&root, &root, DOWNLOADS_AT_ONCE, api, USER_AGENT)?;
     match command {
         Command::Install { names } => install(&mut installer, names).await,
         Command::List => list(&installer),
@@ -104,30 +112,27 @@ async fn run(command: Command) -> Result<bool, Error> {
 }
 
 /// The folder for everything, made when it is missing.
-fn folder() -> Result<PathBuf, Error> {
+fn folder() -> Result<PathBuf, String> {
     let root = env::var_os("RUBREW_ROOT")
         .filter(|root| !root.is_empty())
         .map_or_else(|| PathBuf::from("/opt/rubrew"), PathBuf::from);
     if !root.is_absolute() {
-        return Err(Error::ExecutionError {
-            message: "RUBREW_ROOT must be a full path, for example /opt/rubrew.".into(),
-        });
+        return Err("RUBREW_ROOT must be a full path, for example /opt/rubrew.".into());
     }
     match fs::create_dir_all(root.join("db")) {
         Ok(()) => Ok(root),
         Err(e) if needs_sudo(&e) => {
             let quoted = shell_quote(&root);
-            Err(Error::ExecutionError {
-                message: format!(
-                    "RuBrew cannot write in its folder, {}. Run this command, then try again:\n  \
-                     sudo mkdir -p {quoted} && sudo chown \"$USER\" {quoted}",
-                    root.display()
-                ),
-            })
+            Err(format!(
+                "RuBrew cannot write in its folder, {}. Run this command, then try again:\n  \
+                 sudo mkdir -p {quoted} && sudo chown \"$USER\" {quoted}",
+                root.display()
+            ))
         }
-        Err(e) => Err(Error::ExecutionError {
-            message: format!("RuBrew cannot make its folder, {}: {e}.", root.display()),
-        }),
+        Err(e) => Err(format!(
+            "RuBrew cannot make its folder, {}: {e}.",
+            root.display()
+        )),
     }
 }
 
@@ -142,10 +147,53 @@ fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 
+/// Gets the package list, and says so when it is not the newest one.
+async fn open_package_list(installer: &Installer) -> bool {
+    match installer.signed_list().await {
+        Ok(None) => true,
+        Ok(Some(old)) => {
+            let from = chrono::DateTime::from_timestamp(old.fetched_at, 0)
+                .unwrap_or_default()
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M");
+            let problem = match old.reason {
+                Error::BadSignature => {
+                    "Homebrew's new package list failed the signature check.".to_string()
+                }
+                other => format!("RuBrew cannot get Homebrew's new package list ({other})."),
+            };
+            complain!("{problem} RuBrew uses the last good list, from {from}.");
+            true
+        }
+        Err(Error::BadSignature) => {
+            complain!(
+                "Homebrew's package list failed the signature check, and there is no earlier \
+                 good list. RuBrew installed nothing."
+            );
+            false
+        }
+        Err(e) => {
+            complain!("RuBrew cannot get Homebrew's package list: {e}");
+            false
+        }
+    }
+}
+
+/// `homebrew/core/jq` is the same package as `jq`.
+fn short_name(name: String) -> String {
+    if let Some(name) = name.strip_prefix("homebrew/core/") {
+        return name.into();
+    }
+    match name.strip_prefix("homebrew/cask/") {
+        Some(app) => format!("cask:{app}"),
+        None => name,
+    }
+}
+
 async fn install(installer: &mut Installer, names: Vec<String>) -> Result<bool, Error> {
     let mut wanted = Vec::new();
     for name in names {
-        let name = installer.package_name(&name).await?;
+        let name = installer.package_name(&short_name(name)).await?;
         match installer.get_installed(&name) {
             Some(keg) if installer.keg_path(&name, &keg.version).exists() => {
                 say!("{name} {} is already installed.", keg.version);
@@ -169,15 +217,12 @@ async fn install(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 .into_iter()
                 .filter(|name| !installer.is_installed(name))
                 .collect();
-            if missing.is_empty() {
-                complain!("RuBrew did not finish: {}", sentence(&e));
+            let problem = if missing.is_empty() {
+                "RuBrew did not finish".to_string()
             } else {
-                complain!(
-                    "RuBrew could not install {}: {}",
-                    missing.join(", "),
-                    sentence(&e)
-                );
-            }
+                format!("RuBrew could not install {}", missing.join(", "))
+            };
+            complain!("{}", sentence(&problem, &e));
             Ok(false)
         }
     }
@@ -196,11 +241,11 @@ fn list(installer: &Installer) -> Result<bool, Error> {
 
 async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, Error> {
     let all = names.is_empty();
-    let names = if all {
+    let names: Vec<String> = if all {
         let kegs = installer.list_installed()?;
         kegs.into_iter().map(|keg| keg.name).collect()
     } else {
-        names
+        names.into_iter().map(short_name).collect()
     };
 
     let mut ok = true;
@@ -211,11 +256,12 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
             Ok(Some(new)) => new,
             // Homebrew removed it from the list. That must not fail every later upgrade.
             Err(e @ Error::MissingFormula { .. }) if all => {
-                complain!("{} RuBrew leaves {name} as it is.", sentence(&e));
+                complain!("{} RuBrew leaves {name} as it is.", sentence("", &e));
                 continue;
             }
             Err(e) => {
-                complain!("{}", sentence(&e));
+                let problem = format!("RuBrew could not check {name}");
+                complain!("{}", sentence(&problem, &e));
                 ok = false;
                 continue;
             }
@@ -234,7 +280,8 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 ok &= report(result);
             }
             Err(e) => {
-                complain!("RuBrew could not upgrade {name}: {}", sentence(&e));
+                let problem = format!("RuBrew could not upgrade {name}");
+                complain!("{}", sentence(&problem, &e));
                 ok = false;
             }
         }
@@ -248,10 +295,12 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
 fn remove(installer: &mut Installer, names: Vec<String>) -> bool {
     let mut ok = true;
     for name in names {
+        let name = short_name(name);
         match installer.uninstall(&name) {
             Ok(()) => say!("Removed {name}."),
             Err(e) => {
-                complain!("{}", sentence(&e));
+                let problem = format!("RuBrew could not remove {name}");
+                complain!("{}", sentence(&problem, &e));
                 ok = false;
             }
         }
@@ -281,12 +330,24 @@ fn progress() -> Arc<ProgressCallback> {
     }))
 }
 
-fn sentence(error: &Error) -> String {
+/// An error for the user: a sentence of its own when there is one, else
+/// `problem` with the details from the engine.
+fn sentence(problem: &str, error: &Error) -> String {
     match error {
         Error::MissingFormula { name } => {
             format!("There is no package named {name} in Homebrew's list.")
         }
         Error::NotInstalled { name } => format!("{name} is not installed."),
-        other => other.to_string(),
+        Error::UnsupportedTap { name } => format!(
+            "RuBrew cannot install {name}: it comes from a third-party source. \
+             This version installs only Homebrew's own packages."
+        ),
+        Error::UnsupportedCask { name } => {
+            format!("RuBrew cannot install {name}: this version installs no Mac apps.")
+        }
+        Error::UnsupportedBottle { name } => {
+            format!("RuBrew has no ready-made build of {name} for this computer.")
+        }
+        other => format!("{problem}: {other}"),
     }
 }

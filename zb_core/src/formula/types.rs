@@ -314,10 +314,12 @@ pub struct Versions {
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Bottle {
+    /// Homebrew lists a formula that has no bottle at all with `{}`.
+    #[serde(default)]
     pub stable: BottleStable,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct BottleStable {
     pub files: BTreeMap<String, BottleFile>,
     /// Rebuild number for the bottle. When > 0, the bottle's internal paths

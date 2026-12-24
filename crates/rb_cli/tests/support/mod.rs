@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{RSA_PSS_SHA512, RsaKeyPair};
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -30,6 +34,8 @@ pub struct Package {
     pub delay: Duration,
     /// The server answers the download with an error.
     pub broken: bool,
+    /// The list has only its source, no ready-made package.
+    pub source_only: bool,
 }
 
 /// A package with one program, which prints its name and version.
@@ -40,6 +46,7 @@ pub fn package(name: &str, version: &str) -> Package {
         needs: Vec::new(),
         delay: Duration::ZERO,
         broken: false,
+        source_only: false,
     }
 }
 
@@ -56,6 +63,11 @@ impl Package {
 
     pub fn broken(mut self) -> Self {
         self.broken = true;
+        self
+    }
+
+    pub fn source_only(mut self) -> Self {
+        self.source_only = true;
         self
     }
 
@@ -84,6 +96,19 @@ impl Package {
             "url": format!("{server}{}", self.url_path()),
             "sha256": sha256(&self.archive()),
         });
+        if self.source_only {
+            return json!({
+                "name": self.name,
+                "versions": { "stable": self.version },
+                "dependencies": self.needs,
+                "bottle": {},
+                "urls": { "stable": {
+                    "url": format!("{server}/source.tar.gz"),
+                    "checksum": sha256(b"source"),
+                }},
+                "ruby_source_path": "Formula/x.rb",
+            });
+        }
         let files: serde_json::Map<String, Value> = TAGS
             .iter()
             .map(|tag| (tag.to_string(), build.clone()))
@@ -95,6 +120,38 @@ impl Package {
             "bottle": { "stable": { "files": files } },
         })
     }
+}
+
+/// The key that a test build of rubrew also trusts, and its id.
+pub fn test_key() -> RsaKeyPair {
+    RsaKeyPair::from_pkcs8(include_bytes!("test-key.der")).unwrap()
+}
+pub const TEST_KEY_ID: &str = "rubrew-test";
+
+/// A signed list as Homebrew writes it: PS512 over the text as it is.
+pub fn sign(payload: &str, protected: Value, key_id: &str, key: &RsaKeyPair) -> Value {
+    let protected = BASE64_URL_SAFE_NO_PAD.encode(protected.to_string());
+    let mut signature = vec![0; key.public_modulus_len()];
+    key.sign(
+        &RSA_PSS_SHA512,
+        &SystemRandom::new(),
+        format!("{protected}.{payload}").as_bytes(),
+        &mut signature,
+    )
+    .unwrap();
+    json!({
+        "payload": payload,
+        "signatures": [{
+            "protected": protected,
+            "header": { "kid": key_id },
+            "signature": BASE64_URL_SAFE_NO_PAD.encode(signature),
+        }],
+    })
+}
+
+/// The first part of each good signature.
+pub fn protected() -> Value {
+    json!({ "alg": "PS512", "b64": false, "crit": ["b64"] })
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -136,13 +193,22 @@ impl Computer {
 
     /// Replace what the server offers, and forget the requests until now.
     pub async fn serve(&self, packages: &[Package]) {
+        let list = sign(&self.list(packages), protected(), TEST_KEY_ID, &test_key());
+        self.serve_list(packages, list.to_string()).await;
+    }
+
+    /// The text of the package list, not signed.
+    pub fn list(&self, packages: &[Package]) -> String {
+        let server = self.server.uri();
+        let list: Vec<Value> = packages.iter().map(|p| p.entry(&server)).collect();
+        json!(list).to_string()
+    }
+
+    /// Like `serve`, with `file` in the place of the signed list.
+    pub async fn serve_list(&self, packages: &[Package], file: String) {
         self.server.reset().await;
-        let list: Vec<Value> = packages
-            .iter()
-            .map(|package| package.entry(&self.server.uri()))
-            .collect();
-        Mock::given(path("/api/formula.json"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(list))
+        Mock::given(path("/api/formula.jws.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(file))
             .mount(&self.server)
             .await;
         for package in packages {
@@ -162,10 +228,16 @@ impl Computer {
 
     /// A `rubrew` command, ready to start.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rubrew"));
+        self.command_of(Path::new(env!("CARGO_BIN_EXE_rubrew")), args)
+    }
+
+    /// The same with another build of `rubrew`.
+    pub fn command_of(&self, program: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(program);
         command
             .args(args)
             .env("HOME", &self.home)
+            .env("TZ", "UTC")
             .env("RUBREW_ROOT", &self.root)
             .env(
                 "RUBREW_API_URL",
@@ -216,9 +288,10 @@ impl Computer {
         }
     }
 
-    /// Make the stored package list older than its normal life.
+    /// Make the stored package list older than its normal life: it is then from
+    /// 1970-01-01 00:16.
     pub fn age_list(&self) {
-        rusqlite::Connection::open(self.root.join("cache/api-cache.sqlite"))
+        rusqlite::Connection::open(self.root.join("cache/signed-list.sqlite"))
             .unwrap()
             .execute(
                 "UPDATE index_meta SET value = '1000' WHERE key = 'fetched_at'",

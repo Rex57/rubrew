@@ -35,6 +35,8 @@ pub struct IndexMeta {
     pub last_modified: Option<String>,
     /// Unix seconds of the last successful fetch or revalidation.
     pub fetched_at: i64,
+    /// The id of the key whose signature on the file was checked, if any.
+    pub signed_by: Option<String>,
 }
 
 impl ApiCache {
@@ -164,6 +166,7 @@ impl ApiCache {
             etag: get("etag"),
             last_modified: get("last_modified"),
             fetched_at,
+            signed_by: get("signed_by"),
         })
     }
 
@@ -203,6 +206,7 @@ impl ApiCache {
             ("etag", meta.etag.clone()),
             ("last_modified", meta.last_modified.clone()),
             ("fetched_at", Some(meta.fetched_at.to_string())),
+            ("signed_by", meta.signed_by.clone()),
         ] {
             tx.execute(
                 "INSERT OR REPLACE INTO index_meta (key, value) VALUES (?1, ?2)",
@@ -344,6 +348,7 @@ mod tests {
             etag: Some("\"v1\"".into()),
             last_modified: None,
             fetched_at: 1000,
+            signed_by: None,
         };
         let count = cache
             .replace_index(
@@ -389,6 +394,7 @@ mod tests {
                     etag: None,
                     last_modified: Some("yesterday".into()),
                     fetched_at: 2000,
+                    signed_by: None,
                 },
             )
             .unwrap();

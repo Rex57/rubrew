@@ -35,6 +35,11 @@ pub enum Error {
         name: String,
         reason: String,
     },
+    UnsupportedCask {
+        name: String,
+    },
+    /// The package list has no good signature of a trusted key.
+    BadSignature,
     DependencyCycle {
         cycle: Vec<String>,
     },
@@ -98,6 +103,8 @@ impl fmt::Display for Error {
             Error::UnsupportedFormula { name, reason } => {
                 write!(f, "formula '{name}' is not supported: {reason}")
             }
+            Error::UnsupportedCask { name } => write!(f, "'{name}' is not supported"),
+            Error::BadSignature => write!(f, "the package list failed the signature check"),
             Error::DependencyCycle { cycle } => {
                 let rendered = cycle.join(" -> ");
                 write!(f, "dependency cycle detected: {rendered}")

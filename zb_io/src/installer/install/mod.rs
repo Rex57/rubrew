@@ -18,7 +18,7 @@ use tracing::warn;
 
 use crate::cellar::link::Linker;
 use crate::cellar::materialize::Cellar;
-use crate::network::api::ApiClient;
+use crate::network::api::{ApiClient, OldList};
 use crate::network::cache::ApiCache;
 use crate::network::download::{
     DownloadProgressCallback, DownloadRequest, Downloader, ParallelDownloader,
@@ -148,6 +148,11 @@ impl Installer {
             locks_dir,
             cache_dir,
         }
+    }
+
+    /// See [`ApiClient::signed_list`].
+    pub async fn signed_list(&self) -> Result<Option<OldList>, Error> {
+        self.api_client.signed_list().await
     }
 
     /// Fetch the formula index again and drop cached API responses.
@@ -443,12 +448,30 @@ pub fn create_installer(
         Ok(url) => ApiClient::with_base_url(url)?,
         Err(_) => ApiClient::new(),
     };
-    create_installer_with(root, prefix, concurrency, api_client, "zerobrew/0.1")
+    open_installer(root, prefix, concurrency, api_client, "zerobrew/0.1")
 }
 
-/// Like [`create_installer`], for a program that brings its own server
-/// address and name. `user_agent` goes with each package download.
-pub fn create_installer_with(
+/// Like [`create_installer`], for a program that installs only what
+/// Homebrew signed: ready-made packages of the signed list, see
+/// [`ApiClient::signed`]. `api_url` is another server than Homebrew's, and
+/// `user_agent` goes with each request.
+pub fn create_signed_installer(
+    root: &Path,
+    prefix: &Path,
+    concurrency: usize,
+    api_url: Option<String>,
+    user_agent: &str,
+) -> Result<Installer, Error> {
+    let api_client = match api_url {
+        Some(url) => ApiClient::with_base_url(url)?,
+        None => ApiClient::new(),
+    }
+    .with_user_agent(user_agent)
+    .signed();
+    open_installer(root, prefix, concurrency, api_client, user_agent)
+}
+
+fn open_installer(
     root: &Path,
     prefix: &Path,
     concurrency: usize,
@@ -480,7 +503,12 @@ pub fn create_installer_with(
     fs::create_dir_all(root.join("cache"))
         .map_err(Error::store("failed to create cache directory"))?;
 
-    let api_cache_path = root.join("cache/api-cache.sqlite");
+    // A file of its own: other programs fill api-cache.sqlite with no check.
+    let api_cache_path = root.join(if api_client.is_signed() {
+        "cache/signed-list.sqlite"
+    } else {
+        "cache/api-cache.sqlite"
+    });
     let api_cache =
         ApiCache::open(&api_cache_path).map_err(Error::store("failed to open API cache"))?;
 

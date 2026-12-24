@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::checksum::verify_sha256_bytes;
 use crate::network::cache::{ApiCache, CacheEntry, IndexEntry, IndexMeta};
+use crate::network::signature;
 use crate::network::suggest::rank_formula_suggestions;
 use crate::network::tap_formula::{parse_tap_formula_ref, parse_tap_formula_ruby};
 use futures_util::stream::{self, StreamExt};
@@ -133,6 +134,18 @@ pub struct ApiClient {
     /// caller that needs it; see [`ApiClient::ensure_index`].
     index_usable: OnceCell<bool>,
     formula_candidates: RwLock<Option<Arc<[String]>>>,
+    /// See [`ApiClient::signed`].
+    signed: bool,
+    signed_list: OnceCell<Result<Option<OldList>, Error>>,
+}
+
+/// Why a command works with an older package list than the server offers.
+#[derive(Debug, Clone)]
+pub struct OldList {
+    /// Unix seconds of the last time the server confirmed the list.
+    pub fetched_at: i64,
+    /// What was wrong with the newer one.
+    pub reason: Error,
 }
 
 impl ApiClient {
@@ -190,7 +203,21 @@ impl ApiClient {
             cache: None,
             index_usable: OnceCell::new(),
             formula_candidates: RwLock::new(None),
+            signed: false,
+            signed_list: OnceCell::new(),
         }
+    }
+
+    /// Take packages only from the package list that Homebrew signed. The
+    /// ways without a signature are closed: the file for one formula, taps,
+    /// casks and formula sources. This cannot be undone on a client.
+    pub fn signed(mut self) -> Self {
+        self.signed = true;
+        self
+    }
+
+    pub fn is_signed(&self) -> bool {
+        self.signed
     }
 
     #[cfg(test)]
@@ -226,6 +253,11 @@ impl ApiClient {
         cache_dir: &std::path::Path,
         expected_sha256: Option<&str>,
     ) -> Result<std::path::PathBuf, Error> {
+        if self.signed {
+            return Err(Error::InvalidArgument {
+                message: "formula sources are not signed".to_string(),
+            });
+        }
         let locator = RubySourceLocator::parse(ruby_source_path);
         let source_id = locator.source_id(ruby_source_path);
         let url = locator.to_url();
@@ -351,6 +383,9 @@ impl ApiClient {
     /// name the index does not have may be newer than the index, so it is
     /// still asked for; a 404 there is final.
     pub async fn get_formula(&self, name: &str) -> Result<Formula, Error> {
+        if self.signed {
+            return self.get_signed_formula(name).await;
+        }
         if let Some(spec) = parse_tap_formula_ref(name) {
             return self.get_tap_formula(&spec).await;
         }
@@ -383,11 +418,70 @@ impl ApiClient {
         }
     }
 
+    /// Look a formula up in the signed list, by name, then alias. A name that
+    /// is not there does not exist.
+    async fn get_signed_formula(&self, name: &str) -> Result<Formula, Error> {
+        if name.starts_with("cask:") {
+            return Err(Error::UnsupportedCask {
+                name: name.to_string(),
+            });
+        }
+        if name.contains('/') {
+            return Err(Error::UnsupportedTap {
+                name: name.to_string(),
+            });
+        }
+        self.signed_list().await?;
+        let body = self
+            .cache
+            .as_ref()
+            .and_then(|cache| {
+                cache
+                    .index_formula(name)
+                    .or_else(|| cache.index_formula(&cache.index_alias(name)?))
+            })
+            .ok_or_else(|| Error::MissingFormula {
+                name: name.to_string(),
+            })?;
+        serde_json::from_str(&body).map_err(Error::network("failed to parse formula JSON"))
+    }
+
+    /// Make sure that there is a package list with a good signature, a new
+    /// one when the stored one is too old. When the new one is no good, the
+    /// stored one stays in use and the answer says why.
+    pub async fn signed_list(&self) -> Result<Option<OldList>, Error> {
+        self.signed_list
+            .get_or_init(|| async {
+                match (self.refresh_index(false).await, self.index_meta()) {
+                    (Ok(()), Some(_)) => Ok(None),
+                    (Ok(()), None) => Err(Error::BadSignature),
+                    (Err(reason), Some(meta)) => Ok(Some(OldList {
+                        fetched_at: meta.fetched_at,
+                        reason,
+                    })),
+                    (Err(reason), None) => Err(reason),
+                }
+            })
+            .await
+            .clone()
+    }
+
+    /// What the stored index came from. A signed client sees no index that
+    /// was stored without the check, or under a key that it does not trust.
+    fn index_meta(&self) -> Option<IndexMeta> {
+        let meta = self.cache.as_ref()?.index_meta()?;
+        let good = !self.signed || meta.signed_by.as_deref().is_some_and(signature::is_trusted);
+        good.then_some(meta)
+    }
+
     /// Look a formula up in what is already cached, with no network access:
     /// the index (by name, then alias), then a previously fetched formula.
     pub fn cached_formula(&self, name: &str) -> Option<Formula> {
         if parse_tap_formula_ref(name).is_some() {
             return None;
+        }
+        if self.signed {
+            self.index_meta()?;
         }
         let cache = self.cache.as_ref()?;
         let body = cache
@@ -398,6 +492,9 @@ impl ApiClient {
                     .and_then(|canonical| cache.index_formula(&canonical))
             })
             .or_else(|| {
+                if self.signed {
+                    return None;
+                }
                 cache
                     .get(&format!("{}/{}.json", self.base_url, name))
                     .map(|entry| entry.body)
@@ -445,7 +542,8 @@ impl ApiClient {
     }
 
     fn index_url(&self) -> String {
-        format!("{}.json", self.base_url)
+        let extension = if self.signed { "jws.json" } else { "json" };
+        format!("{}.{extension}", self.base_url)
     }
 
     /// Whether the index can serve lookups this run. The first caller
@@ -482,7 +580,7 @@ impl ApiClient {
         let Some(cache) = &self.cache else {
             return Ok(());
         };
-        let meta = cache.index_meta();
+        let meta = self.index_meta();
         if !force
             && let Some(meta) = &meta
             && unix_now().saturating_sub(meta.fetched_at) < index_max_age().as_secs() as i64
@@ -524,15 +622,21 @@ impl ApiClient {
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string())
         };
-        let new_meta = IndexMeta {
+        let mut new_meta = IndexMeta {
             etag: header("etag"),
             last_modified: header("last-modified"),
             fetched_at: unix_now(),
+            signed_by: None,
         };
-        let body = response
+        let mut body = response
             .text()
             .await
             .map_err(Error::network("failed to read bulk formula response body"))?;
+        if self.signed {
+            let (list, kid) = signature::open(&body)?;
+            body = list;
+            new_meta.signed_by = Some(kid.to_string());
+        }
         let count = cache
             .replace_index(index_entries(&body)?, &new_meta)
             .map_err(Error::store("failed to store the formula index"))?;
@@ -568,8 +672,11 @@ impl ApiClient {
             return Ok(candidates);
         }
 
+        if self.signed {
+            self.signed_list().await?;
+        }
         let names: Vec<String> = match &self.cache {
-            Some(cache) if self.ensure_index().await => cache
+            Some(cache) if self.signed || self.ensure_index().await => cache
                 .index_names()
                 .map_err(Error::store("failed to read the formula index"))?,
             _ => {
@@ -604,6 +711,11 @@ impl ApiClient {
     }
 
     pub async fn get_cask(&self, token: &str) -> Result<serde_json::Value, Error> {
+        if self.signed {
+            return Err(Error::UnsupportedCask {
+                name: format!("cask:{token}"),
+            });
+        }
         let url = format!("{}/{}.json", self.cask_base_url, token);
         let response = self
             .client
@@ -1342,6 +1454,7 @@ end
                     etag: None,
                     last_modified: None,
                     fetched_at: unix_now(),
+                    signed_by: None,
                 },
             )
             .unwrap();
@@ -1369,6 +1482,7 @@ end
                     etag: Some("\"abc123\"".into()),
                     last_modified: None,
                     fetched_at: stale,
+                    signed_by: None,
                 },
             )
             .unwrap();
@@ -1400,6 +1514,7 @@ end
                     etag: None,
                     last_modified: None,
                     fetched_at: 0,
+                    signed_by: None,
                 },
             )
             .unwrap();
@@ -1496,6 +1611,7 @@ end
                     etag: None,
                     last_modified: None,
                     fetched_at: 0,
+                    signed_by: None,
                 },
             )
             .unwrap();
@@ -1520,6 +1636,7 @@ end
                     etag: None,
                     last_modified: None,
                     fetched_at: unix_now(),
+                    signed_by: None,
                 },
             )
             .unwrap();

@@ -9,12 +9,18 @@ name = "rubrew"
 path = "src/main.rs"
 
 [dependencies]
+chrono = "0.4.43"
 clap.workspace = true
 tokio.workspace = true
 zb_core = { path = "../../zb_core" }
 zb_io = { path = "../../zb_io" }
 
 [dev-dependencies]
+# With this, `cargo test` builds a rubrew that also trusts the test key. A
+# normal `cargo build` does not.
+zb_io = { path = "../../zb_io", features = ["test-key"] }
+aws-lc-rs.workspace = true
+base64.workspace = true
 flate2.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true

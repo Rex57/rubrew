@@ -10,6 +10,6 @@ pub use homebrew::{
 pub use install::doctor::{DiagnosticReport, RepairSummary};
 pub use install::{
     ExecuteResult, FormulaCaveats, InstallPlan, Installer, OutdatedPackage, PlanFailure,
-    PostInstallNotice, create_installer, create_installer_with,
+    PostInstallNotice, create_installer, create_signed_installer,
 };
 pub use post_install::{PostInstallContext, StepError, StepFailure, expand_caveats, run_steps};

@@ -152,7 +152,9 @@ impl Installer {
         formula: Formula,
         build_from_source: bool,
     ) -> Result<PlannedInstall, Error> {
-        let method = if build_from_source {
+        let method = if self.api_client.is_signed() {
+            InstallMethod::Bottle(self.select_pourable_bottle(&formula)?)
+        } else if build_from_source {
             match BuildPlan::from_formula(&formula, &self.prefix) {
                 Some(plan) => InstallMethod::Source(plan),
                 None => match self.select_pourable_bottle(&formula) {
@@ -248,7 +250,10 @@ impl Installer {
                     }
                 };
 
-                if select_bottle(&formula).is_err() && !formula.has_source_url() {
+                if select_bottle(&formula).is_err()
+                    && !formula.has_source_url()
+                    && !self.api_client.is_signed()
+                {
                     warn!(
                         formula = %formula.name,
                         "skipping formula with no bottle or source available for this platform"
@@ -318,7 +323,10 @@ impl Installer {
                     Err(e) => return Err(e),
                 };
 
-                if select_bottle(&formula).is_err() && !formula.has_source_url() {
+                if select_bottle(&formula).is_err()
+                    && !formula.has_source_url()
+                    && !self.api_client.is_signed()
+                {
                     warn!(
                         formula = %formula.name,
                         "skipping formula with no bottle or source available for this platform"
@@ -342,7 +350,9 @@ impl Installer {
     }
 
     fn builds_from_source(&self, formula: &Formula, build_from_source: bool) -> bool {
-        let can_build = BuildPlan::from_formula(formula, &self.prefix).is_some();
+        // Formula sources are not signed.
+        let can_build = !self.api_client.is_signed()
+            && BuildPlan::from_formula(formula, &self.prefix).is_some();
         if build_from_source {
             can_build
         } else {
