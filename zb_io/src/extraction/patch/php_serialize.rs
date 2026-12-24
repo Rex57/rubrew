@@ -31,19 +31,13 @@ pub(crate) fn fix_lengths(data: &[u8]) -> Option<Vec<u8>> {
             i += 1;
             continue;
         };
-        // The declared length is only trusted when the quote and separator
-        // land where it says; otherwise the string ends at the first `";`
-        // or `"}`. PEAR's values are paths and identifiers, never quotes.
-        let end = match data.get(open + declared..) {
-            Some([b'"', b';' | b'}', ..]) => open + declared,
-            _ => match terminator(data, open) {
-                Some(end) => end,
-                None => {
-                    out.push(data[i]);
-                    i += 1;
-                    continue;
-                }
-            },
+        // The string ends at the first `";` or `"}`, whatever its declared length
+        // says: a wrong length can land on the end of a later string. PEAR's
+        // values are paths and identifiers, never quotes.
+        let Some(end) = terminator(data, open) else {
+            out.push(data[i]);
+            i += 1;
+            continue;
         };
         let actual = end - open;
         if actual != declared {
@@ -144,5 +138,18 @@ a:2:{s:7:"php_dir";s:48:"@@HOMEBREW_CELLAR@@/php/8.5.12_1/share/php/pear";s:13:"
         assert!(fix_lengths(b"#!/bin/sh\necho s:3:\"abc\"\n").is_none());
         assert!(fix_lengths(b"").is_none());
         assert!(fix_lengths(b"zend_extension=\"opcache.so\"\n").is_none());
+    }
+
+    #[test]
+    fn a_wrong_length_that_ends_on_the_next_string_is_still_fixed() {
+        // 26 characters became 11, and `";s:8:"data_dir` is exactly those 15
+        let data = br#"#PEAR_Config 0.9
+a:2:{s:7:"bin_dir";s:47:"/opt/rubrew/Cellar/php/8.6.1/bin";s:8:"data_dir";s:63:"/opt/rubrew/Cellar/php/8.6.1/share/php/pear/data";}"#;
+        let fixed = fix_lengths(data).expect("lengths are wrong");
+        let text = String::from_utf8(fixed).unwrap();
+        assert!(
+            text.contains(r#"s:32:"/opt/rubrew/Cellar/php/8.6.1/bin";s:8:"data_dir";s:48:"#),
+            "{text}"
+        );
     }
 }
