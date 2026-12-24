@@ -7,7 +7,7 @@ mod source;
 mod uninstall;
 mod upgrade;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -209,15 +209,19 @@ impl Installer {
         progress: Option<Arc<ProgressCallback>>,
     ) -> Result<ExecuteResult, Error> {
         let permit = self.change_permit(|| {})?;
-        self.execute_inner(&permit, plan, link, progress).await
+        let noted = self.noted(&plan);
+        self.execute_inner(&permit, plan, &noted, link, progress)
+            .await
     }
 
     /// `execute_with_progress` for a caller that has the permit, such as
-    /// `upgrade`, which removes and installs in one change.
+    /// `upgrade`, which removes and installs in one change. `noted` is from
+    /// before the change, see [`Installer::noted`].
     pub(crate) async fn execute_inner(
         &mut self,
         permit: &ChangePermit,
         plan: InstallPlan,
+        noted: &HashSet<String>,
         link: bool,
         progress: Option<Arc<ProgressCallback>>,
     ) -> Result<ExecuteResult, Error> {
@@ -264,10 +268,8 @@ impl Installer {
         for item in bottles.iter().copied().chain(&source_items) {
             let name = &item.install_name;
             self.db.note_unfinished(name)?;
-            if self.db.get_installed(name).is_none() {
-                // From an install that stopped in the middle: it can be half a copy.
-                self.cellar
-                    .remove_keg(formula_token(name), &item.formula.effective_version())?;
+            if noted.contains(name) {
+                self.remove_leftovers(name)?;
             }
         }
 
@@ -403,7 +405,18 @@ impl Installer {
         }
 
         for item in &finished {
-            self.db.note_finished(&item.install_name)?;
+            let name = &item.install_name;
+            // The version before this one: it has no record now.
+            if noted.contains(name)
+                && let Err(e) = self.remove_leftovers(name)
+            {
+                error = Some(e);
+                continue;
+            }
+            self.db.note_finished(name)?;
+        }
+        for name in positions.keys() {
+            self.drop_empty_note(name)?;
         }
         finished.sort_by_key(|item| positions.get(&item.install_name).copied());
         let mut notices = Vec::new();
@@ -446,6 +459,47 @@ impl Installer {
             post_install_failures,
             caveats,
         })
+    }
+
+    /// The packages of `plan` that an earlier change left unfinished. Ask
+    /// before a change writes notes of its own.
+    fn noted(&self, plan: &InstallPlan) -> HashSet<String> {
+        plan.items
+            .iter()
+            .map(|item| &item.install_name)
+            .filter(|name| self.db.is_unfinished(name))
+            .cloned()
+            .collect()
+    }
+
+    /// Delete the version folders of a package that no record knows: each can
+    /// be half a copy. Only for a package that is in [`Installer::noted`], as
+    /// RuBrew knows nothing about such a folder of another one.
+    fn remove_leftovers(&self, name: &str) -> Result<(), Error> {
+        let token = formula_token(name);
+        // `owner/tap/jq` and `jq` have the same folder.
+        let recorded: HashSet<String> = self
+            .db
+            .list_installed()?
+            .into_iter()
+            .filter(|keg| formula_token(&keg.name) == token)
+            .map(|keg| keg.version)
+            .collect();
+        for keg in self.cellar.list_kegs()? {
+            if keg.name == token && !recorded.contains(&keg.version) {
+                self.linker.unlink_keg(&keg.path)?;
+                self.cellar.remove_keg(token, &keg.version)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Drop the note of a package that has no folder: there is nothing to finish.
+    fn drop_empty_note(&self, name: &str) -> Result<(), Error> {
+        if self.cellar.dir().join(formula_token(name)).exists() {
+            return Ok(());
+        }
+        self.db.note_finished(name)
     }
 
     pub async fn install(&mut self, names: &[String], link: bool) -> Result<ExecuteResult, Error> {

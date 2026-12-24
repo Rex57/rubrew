@@ -32,7 +32,7 @@ impl Installer {
 
         self.cellar.remove_keg(keg_name, version)?;
 
-        Ok(())
+        self.drop_empty_note(name)
     }
 
     pub fn gc(&mut self) -> Result<Vec<String>, Error> {

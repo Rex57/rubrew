@@ -445,13 +445,9 @@ async fn an_upgrade_killed_after_the_links() {
     computer.ok(&["install", "hello"]);
 
     assert_eq!(computer.program("hello").unwrap(), "hello 2.0");
+    assert_eq!(computer.kegs("hello"), ["2.0"]);
     computer.ok(&["remove", "hello"]);
-    assert!(
-        computer
-            .kegs("hello")
-            .iter()
-            .all(|version| version == "1.0")
-    );
+    assert!(names_in(&computer.root.join("Cellar")).is_empty());
 }
 
 #[tokio::test]
@@ -500,4 +496,90 @@ async fn a_failed_download_after_an_install_with_no_links() {
 
     computer.serve(&[package("hello", "1.0")]).await;
     hello_works(&computer);
+}
+
+/// A version folder that holds only a part of its package.
+fn half_a_copy(computer: &Computer, name: &str, version: &str) -> PathBuf {
+    let folder = computer.root.join("Cellar").join(name).join(version);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("README"), "half").unwrap();
+    folder
+}
+
+#[tokio::test]
+async fn half_a_new_version_beside_an_old_record() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["install", "hello"]);
+    unfinish(&computer, "hello");
+    half_a_copy(&computer, "hello", "2.0");
+    computer.serve(&[package("hello", "2.0")]).await;
+    computer.age_list();
+
+    computer.ok(&["install", "hello"]);
+
+    assert_eq!(computer.program("hello").unwrap(), "hello 2.0");
+    assert_eq!(computer.kegs("hello"), ["2.0"]);
+    computer.ok(&["remove", "hello"]);
+    assert!(names_in(&computer.root.join("Cellar")).is_empty());
+}
+
+#[tokio::test]
+async fn half_an_old_version_when_a_new_one_is_out() {
+    let computer = Computer::new(&[package("hello", "2.0")]).await;
+    computer.ok(&["list"]);
+    unfinish(&computer, "hello");
+    half_a_copy(&computer, "hello", "1.0");
+
+    computer.ok(&["install", "hello"]);
+
+    assert_eq!(computer.program("hello").unwrap(), "hello 2.0");
+    assert_eq!(computer.kegs("hello"), ["2.0"]);
+    computer.ok(&["remove", "hello"]);
+    assert!(names_in(&computer.root.join("Cellar")).is_empty());
+}
+
+#[tokio::test]
+async fn a_package_of_the_same_name_from_another_source() {
+    let computer = Computer::new(&[package("jq", "1.0")]).await;
+    computer.ok(&["install", "jq"]);
+    forget_downloads(&computer);
+    computer.serve(&[package("jq", "1.0").broken()]).await;
+
+    // With a note from the first try, the second one still knows the record.
+    for _ in 0..2 {
+        let mut engine = open_engine(&computer).unwrap();
+        let mut plan = engine.plan(&["jq".into()]).await.unwrap();
+        plan.items[0].install_name = "owner/tap/jq".into();
+        assert!(engine.execute(plan, true).await.is_err());
+
+        assert_eq!(computer.kegs("jq"), ["1.0"]);
+        assert_eq!(computer.program("jq").unwrap(), "jq 1.0");
+    }
+}
+
+/// RuBrew has no note and no record of the folder: it stays.
+#[tokio::test]
+async fn a_folder_that_rubrew_does_not_know() {
+    let computer = Computer::new(&[package("hello", "1.0"), package("two", "1.0")]).await;
+    computer.ok(&["install", "two"]);
+    let same = half_a_copy(&computer, "hello", "1.0");
+    let other = half_a_copy(&computer, "hello", "0.9");
+    computer.ok(&["install", "hello"]);
+    for folder in [&same, &other] {
+        assert!(folder.join("README").exists(), "{}", folder.display());
+    }
+
+    computer.serve(&[package("hello", "2.0")]).await;
+    computer.age_list();
+    computer.ok(&["upgrade", "hello"]);
+    assert_eq!(computer.kegs("hello"), ["0.9", "2.0"]);
+
+    // Also after a remove: its note goes with its folder.
+    computer.ok(&["remove", "hello"]);
+    std::fs::remove_dir_all(computer.root.join("Cellar/hello")).unwrap();
+    computer.ok(&["install", "hello"]);
+    computer.ok(&["remove", "hello"]);
+    let later = half_a_copy(&computer, "hello", "0.9");
+    computer.ok(&["install", "hello"]);
+    assert!(later.join("README").exists());
 }

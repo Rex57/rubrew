@@ -265,13 +265,13 @@ impl Database {
         Ok(())
     }
 
-    /// Drop the note of a package that has its record.
+    /// Drop the note of a package that has its record and its links, or no
+    /// folder.
     pub(crate) fn note_finished(&self, name: &str) -> Result<(), Error> {
         self.conn
             .execute(
-                "DELETE FROM unfinished WHERE name = ?1
-                 AND EXISTS (SELECT 1 FROM installed_kegs WHERE name = ?2)",
-                params![formula_token(name), name],
+                "DELETE FROM unfinished WHERE name = ?1",
+                params![formula_token(name)],
             )
             .map_err(Error::store("failed to note a finished package"))?;
         Ok(())
