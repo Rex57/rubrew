@@ -11,7 +11,8 @@ versions, downloads and leftovers are our job.
 
 RuBrew is a package manager for macOS and Linux that installs Homebrew packages. It is written in Rust.
 
-> **Nothing to install yet.** RuBrew is at the start: this repository holds the plan and the engine, and no release exists.
+> **Nothing to install yet.** RuBrew is at the start: this repository holds the plan, the engine and a first `rubrew`
+> command, and no release exists.
 > The [roadmap](ROADMAP.md) shows the current step.
 
 ## The plan
