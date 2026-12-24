@@ -6,7 +6,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use support::{Computer, names_in, package};
+use serde_json::json;
+use support::{Computer, Package, names_in, package};
 use wiremock::MockServer;
 
 #[tokio::test]
@@ -127,6 +128,79 @@ async fn homebrews_own_source_is_known_in_any_case() {
         app.err,
         "RuBrew cannot install cask:Firefox: this version installs no Mac apps.\n"
     );
+}
+
+/// The package `python@3`, which the list also knows by two other names.
+fn python(version: &str) -> Package {
+    package("python@3", version)
+        .listed("aliases", json!(["python"]))
+        .listed("oldnames", json!(["snake"]))
+}
+
+#[tokio::test]
+async fn an_alias_and_an_old_name_work_for_each_command() {
+    let computer = Computer::new(&[python("1.0")]).await;
+    for name in ["python", "snake"] {
+        computer.serve(&[python("1.0")]).await;
+        if computer.root.exists() {
+            computer.age_list();
+        }
+        computer.ok(&["install", name]);
+        let current = computer.ok(&["upgrade", name]);
+        assert_eq!(current.out, "Everything is up to date.\n");
+
+        computer.serve(&[python("2.0")]).await;
+        computer.age_list();
+        let upgrade = computer.ok(&["upgrade", name]).out;
+        let text = "Upgraded python@3 from 1.0 to 2.0.";
+        assert!(upgrade.contains(text), "{upgrade}");
+
+        // The server is off, and the list is old.
+        computer.server.reset().await;
+        computer.age_list();
+        assert_eq!(computer.ok(&["remove", name]).out, "Removed python@3.\n");
+        assert!(computer.requests().await.is_empty());
+        assert!(names_in(&computer.root.join("Cellar")).is_empty());
+
+        // The answer has the name that the user typed.
+        for run in ["remove", "upgrade"].map(|command| computer.rubrew(&[command, name])) {
+            run.ends(1);
+            let last = run.err.lines().last().unwrap();
+            assert_eq!(last, format!("{name} is not installed."));
+        }
+    }
+
+    std::fs::remove_file(computer.root.join("cache/signed-list.sqlite")).unwrap();
+    let run = computer.rubrew(&["remove", "python"]);
+    run.ends(1);
+    assert_eq!(run.err, "python is not installed.\n");
+}
+
+#[tokio::test]
+async fn an_installed_package_wins_over_an_alias_of_the_same_text() {
+    let computer = Computer::new(&[package("python", "1.0"), package("python@3", "1.0")]).await;
+    computer.ok(&["install", "python", "python@3"]);
+    computer.serve(&[python("2.0")]).await;
+    computer.age_list();
+    computer.ok(&["upgrade", "python@3"]);
+
+    assert_eq!(computer.ok(&["remove", "python"]).out, "Removed python.\n");
+    assert_eq!(computer.ok(&["list"]).out, "python@3 2.0\n");
+}
+
+#[tokio::test]
+async fn a_package_that_homebrew_removed_stays_as_it_is() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["install", "hello"]);
+    computer.serve(&[package("other", "1.0")]).await;
+    computer.age_list();
+
+    let run = computer.ok(&["upgrade"]);
+    assert_eq!(
+        run.err,
+        "There is no package named hello in Homebrew's list. RuBrew leaves hello as it is.\n"
+    );
+    assert_eq!(run.out, "", "not everything is up to date");
 }
 
 #[tokio::test]

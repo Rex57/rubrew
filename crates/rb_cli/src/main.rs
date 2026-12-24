@@ -118,7 +118,7 @@ async fn run(command: Command) -> Result<bool, Error> {
         Command::Install { names } => install(&mut installer, names).await,
         Command::List => list(&installer),
         Command::Upgrade { names } => upgrade(&mut installer, names).await,
-        Command::Remove { names } => Ok(remove(&mut installer, names)),
+        Command::Remove { names } => remove(&mut installer, names),
     }
 }
 
@@ -273,7 +273,10 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
         let kegs = installer.list_installed()?;
         kegs.into_iter().map(|keg| keg.name).collect()
     } else {
-        names.into_iter().map(short_name).collect()
+        names
+            .into_iter()
+            .map(|name| installer.installed_name(&short_name(name)))
+            .collect::<Result<_, _>>()?
     };
 
     let unfinished = installer.list_unfinished()?;
@@ -287,12 +290,9 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
         let new = match installer.is_outdated(name).await {
             Ok(None) => continue,
             Ok(Some(new)) => new,
-            // Homebrew removed it from the list. That must not fail every later upgrade.
-            Err(e @ Error::MissingFormula { .. }) if all => {
-                complain!("{} RuBrew leaves {name} as it is.", sentence("", &e));
-                continue;
-            }
-            Err(e @ Error::UnsupportedBottle { .. }) if all => {
+            // Homebrew removed it from the list, or it has no build. That must
+            // not fail every later upgrade.
+            Err(e @ (Error::MissingFormula { .. } | Error::UnsupportedBottle { .. })) if all => {
                 complain!("{} RuBrew leaves {name} as it is.", sentence("", &e));
                 all_current = false;
                 continue;
@@ -343,10 +343,10 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
     Ok(ok)
 }
 
-fn remove(installer: &mut Installer, names: Vec<String>) -> bool {
+fn remove(installer: &mut Installer, names: Vec<String>) -> Result<bool, Error> {
     let mut ok = true;
     for name in names {
-        let name = short_name(name);
+        let name = installer.installed_name(&short_name(name))?;
         match installer.uninstall(&name) {
             Ok(()) => say!("Removed {name}."),
             Err(e) => {
@@ -356,7 +356,7 @@ fn remove(installer: &mut Installer, names: Vec<String>) -> bool {
             }
         }
     }
-    ok
+    Ok(ok)
 }
 
 /// Says what the packages want the user to know. `false` when a setup step failed.

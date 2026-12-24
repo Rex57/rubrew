@@ -14,6 +14,21 @@ impl Installer {
         Ok(install_name_for(requested, &formula))
     }
 
+    /// The name of the installed package that `requested` (a name, alias or old
+    /// name) means, from what is stored: no request goes out. `requested` when
+    /// there is none.
+    pub fn installed_name(&self, requested: &str) -> Result<String, Error> {
+        let unfinished = self.list_unfinished()?;
+        let is_here = |name: &str| self.is_installed(name) || unfinished.contains(name);
+        if !is_here(requested)
+            && let Some(formula) = self.api_client.cached_formula(requested)
+            && is_here(&formula.name)
+        {
+            return Ok(formula.name);
+        }
+        Ok(requested.to_string())
+    }
+
     pub async fn plan(&self, names: &[String]) -> Result<InstallPlan, Error> {
         self.plan_with_options(names, false).await
     }
