@@ -86,6 +86,20 @@ async fn upgrade_replaces_the_old_version() {
 }
 
 #[tokio::test]
+async fn homebrews_own_source_is_known_in_any_case() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["install", "Homebrew/core/hello"]);
+    computer.ok(&["upgrade", "HOMEBREW/Core/hello"]);
+    computer.ok(&["remove", "Homebrew/Core/hello"]);
+
+    let app = computer.rubrew(&["install", "Homebrew/Cask/Firefox"]);
+    assert_eq!(
+        app.err,
+        "RuBrew cannot install cask:Firefox: this version installs no Mac apps.\n"
+    );
+}
+
+#[tokio::test]
 async fn an_unknown_name_is_refused() {
     let computer = Computer::new(&[package("hello", "1.0")]).await;
 

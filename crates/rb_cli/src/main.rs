@@ -196,12 +196,12 @@ async fn open_package_list(installer: &Installer) -> bool {
 
 /// `homebrew/core/jq` is the same package as `jq`.
 fn short_name(name: String) -> String {
-    if let Some(name) = name.strip_prefix("homebrew/core/") {
-        return name.into();
-    }
-    match name.strip_prefix("homebrew/cask/") {
-        Some(app) => format!("cask:{app}"),
-        None => name,
+    match name.split_at_checked("homebrew/core/".len()) {
+        Some((source, name)) if source.eq_ignore_ascii_case("homebrew/core/") => name.into(),
+        Some((source, app)) if source.eq_ignore_ascii_case("homebrew/cask/") => {
+            format!("cask:{app}")
+        }
+        _ => name,
     }
 }
 
