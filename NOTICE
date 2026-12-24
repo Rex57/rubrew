@@ -1,0 +1,19 @@
+RuBrew
+Copyright 2026 Rex57
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+This product contains code from other projects.
+
+zerobrew
+  Source:   https://github.com/zerobrewhq/zerobrew
+  Version:  0.4.2, commit 52094783e2cc45fc01a3bdcf417f7c4a28bf0813
+  Licence:  MIT (LICENSE-MIT.md) or Apache-2.0 (LICENSE-APACHE.md), as you choose
+  Files:    zb_core/, zb_io/, zb_cli/, install.sh, Cargo.toml, Cargo.lock,
+            rust-toolchain.toml and .cargo/. RuBrew changed some of them; the
+            unchanged files are on the git branch "zerobrew".
+
+Homebrew
+  Source:   https://github.com/Homebrew/brew
+  Licence:  BSD 2-Clause (LICENSE-HOMEBREW)
+  Files:    zerobrew's source build shim and post-install runner come from
+            Homebrew. Each such file says so at its top.

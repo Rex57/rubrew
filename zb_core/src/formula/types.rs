@@ -174,6 +174,8 @@ impl Formula {
         }
     }
 
+    // On macOS the middle check is compiled out, and the rest then looks needless.
+    #[allow(clippy::needless_bool)]
     pub fn is_keg_only(&self) -> bool {
         if matches!(self.keg_only, KegOnly::No) {
             return false;

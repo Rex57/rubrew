@@ -11,7 +11,7 @@ versions, downloads and leftovers are our job.
 
 RuBrew is a package manager for macOS and Linux that installs Homebrew packages. It is written in Rust.
 
-> **Nothing to install yet.** RuBrew is at the start: this repository holds the plan, and no release exists.
+> **Nothing to install yet.** RuBrew is at the start: this repository holds the plan and the engine, and no release exists.
 > The [roadmap](ROADMAP.md) shows the current step.
 
 ## The plan
@@ -34,17 +34,18 @@ There will be two downloads:
 
 ## Thanks
 
-RuBrew will stand on the work of others:
+RuBrew stands on the work of others:
 
 - [Homebrew](https://brew.sh) makes and hosts the packages.
-- [zerobrew](https://github.com/zerobrewhq/zerobrew) is the planned base for the install engine.
+- [zerobrew](https://github.com/zerobrewhq/zerobrew) 0.4.2 (commit 5209478) is the base of the install engine: the folders
+  `zb_core`, `zb_io` and `zb_cli`. Its licence is MIT or Apache-2.0, and parts of it come from Homebrew (BSD 2-Clause).
 - [nanobrew](https://github.com/justrach/nanobrew) is a guide for app upgrades, rollback and services.
 
 RuBrew is not made by these projects, and it has no link with them.
 
 ## Licence
 
-[Apache-2.0](LICENSE).
+[Apache-2.0](LICENSE). The code from other projects keeps its own licences: see the [notice](NOTICE).
 
 ## More
 

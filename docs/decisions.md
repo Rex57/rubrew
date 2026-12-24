@@ -4,6 +4,14 @@
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
 
+## D19. The engine is a copy of zerobrew, with an untouched copy on its own branch (2026-12-24)
+
+The branch `zerobrew` holds the exact files of zerobrew 5209478, and no change of ours goes there. A newer zerobrew is one
+new commit on that branch, and then a normal merge. Files that we left out (website, results, release scripts, workflows)
+come back as merge conflicts when zerobrew changes them: delete them again. `install.sh` stays, because two of
+zerobrew's tests run it.
+**Why:** we can take later fixes of zerobrew, and each change of ours is easy to see.
+
 ## D18. Services come before the desktop app, and eight missing functions are in the roadmap (2026-12-24)
 
 New in the [roadmap](../ROADMAP.md): Brewfile, shell setup with completions, reinstall, a choice of the active version,

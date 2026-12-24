@@ -27,7 +27,7 @@ CONFIG = {
     "agent_files": ["CLAUDE.md", "*/CLAUDE.md", "AGENTS.md", "*/AGENTS.md", "GEMINI.md", "*/GEMINI.md",
                     ".claude/*", ".kiss/*", "skills/*"],
     "glossary": "docs/reference/glossary.md",   # its table with an "Old names" column feeds the names check
-    "ignore": ["*node_modules/*"],
+    "ignore": ["*node_modules/*", "LICENSE-*.md"],
     "stale_days": 120,                   # a living page not reviewed for this long is a warning
     "agent_lines": 200,                  # CLAUDE.md, AGENTS.md or GEMINI.md longer than this is a warning
 }

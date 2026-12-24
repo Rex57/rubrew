@@ -23,7 +23,6 @@ sha2.workspace = true
 x509-parser.workspace = true
 tar.workspace = true
 tokio.workspace = true
-fs4.workspace = true
 walkdir.workspace = true
 globset.workspace = true
 xz2.workspace = true
@@ -33,7 +32,6 @@ tracing.workspace = true
 strsim.workspace = true
 tempfile.workspace = true
 zb_core = { path = "../zb_core" }
-arwen = "0.0.5"
 object = "0.40.0"
 
 [features]
@@ -41,6 +39,9 @@ android-support = ["reqwest/native-tls"]
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 reqwest = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arwen = "0.0.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework.workspace = true

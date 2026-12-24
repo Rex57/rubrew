@@ -6,7 +6,7 @@ What comes next. Each milestone must pass its test before the next one starts.
 
 ## Now
 
-**Milestone 1: the safe core.** It starts when the owner says yes.
+**Milestone 1: the safe core.** The owner said yes on 2026-12-24. The engine is in the repository; the `rubrew` command is next.
 
 ## Done
 
@@ -26,7 +26,7 @@ python and php. Each program must run. If this fails, the plan changes.
 | # | Milestone | State |
 |---|---|---|
 | 0 | Proof of the base | Done |
-| 1 | Safe core: one lock, signature check, macOS 27, stop on unknown package formats, no deletion with a damaged database | Next |
+| 1 | Safe core: one lock, signature check, macOS 27, stop on unknown package formats, no deletion with a damaged database | In work |
 | 2 | Command line for people and programs, with JSON: info, search, outdated, Brewfile, shell setup, completions | Not started |
 | 3 | Safe upgrade, pin, rollback, reinstall, a choice of the active version, [self-cleaning](docs/product.md#how-it-cleans-itself), the [daily check](docs/product.md#the-daily-check), `rubrew status` | Not started |
 | 4 | First command-line release for macOS and Linux: [migration](docs/product.md#moving-from-another-brew) of the tools, and one command each to update and to remove RuBrew | Not started |
