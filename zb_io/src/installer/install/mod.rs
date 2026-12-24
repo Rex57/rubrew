@@ -402,8 +402,8 @@ impl Installer {
             }
         }
 
-        for name in positions.keys() {
-            self.db.note_finished(name)?;
+        for item in &finished {
+            self.db.note_finished(&item.install_name)?;
         }
         finished.sort_by_key(|item| positions.get(&item.install_name).copied());
         let mut notices = Vec::new();

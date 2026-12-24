@@ -453,3 +453,51 @@ async fn an_upgrade_killed_after_the_links() {
             .all(|version| version == "1.0")
     );
 }
+
+#[tokio::test]
+async fn an_install_that_met_a_file_of_the_user() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["list"]);
+    let own = computer.root.join("bin/hello");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, "my own file").unwrap();
+
+    for _ in 0..2 {
+        assert_eq!(computer.rubrew(&["install", "hello"]).code, Some(1));
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "my own file");
+    }
+
+    std::fs::remove_file(&own).unwrap();
+    hello_works(&computer);
+}
+
+/// The state that a kill between the record and the links leaves.
+fn unfinish(computer: &Computer, name: &str) {
+    Connection::open(database(computer))
+        .unwrap()
+        .execute("INSERT INTO unfinished VALUES (?1)", [name])
+        .unwrap();
+    for link in ["bin", "opt"].map(|folder| computer.root.join(folder).join(name)) {
+        let _ = std::fs::remove_file(link);
+    }
+}
+
+fn forget_downloads(computer: &Computer) {
+    for folder in ["cache/blobs", "store"] {
+        std::fs::remove_dir_all(computer.root.join(folder)).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_failed_download_after_an_install_with_no_links() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["install", "hello"]);
+    unfinish(&computer, "hello");
+    forget_downloads(&computer);
+
+    computer.serve(&[package("hello", "1.0").broken()]).await;
+    assert_eq!(computer.rubrew(&["install", "hello"]).code, Some(1));
+
+    computer.serve(&[package("hello", "1.0")]).await;
+    hello_works(&computer);
+}
