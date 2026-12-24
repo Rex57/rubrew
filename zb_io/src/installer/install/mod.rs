@@ -85,6 +85,22 @@ pub struct ExecuteResult {
     pub post_install_failures: Vec<Error>,
     /// Caveats of the installed formulae, with their paths filled in.
     pub caveats: Vec<FormulaCaveats>,
+    /// Each package that is not installed or not linked, and why.
+    pub failures: Vec<PlanFailure>,
+    /// Packages with no failure of their own that are not installed, because
+    /// they need one that failed.
+    pub left_out: Vec<String>,
+}
+
+impl ExecuteResult {
+    /// For a caller that stops at the first failure.
+    pub fn into_result(mut self) -> Result<Self, Error> {
+        if self.failures.is_empty() {
+            Ok(self)
+        } else {
+            Err(self.failures.swap_remove(0).error)
+        }
+    }
 }
 
 /// A formula's caveats, shown after install as Homebrew does.
@@ -199,9 +215,12 @@ impl Installer {
     }
 
     pub async fn execute(&mut self, plan: InstallPlan, link: bool) -> Result<ExecuteResult, Error> {
-        self.execute_with_progress(plan, link, None).await
+        self.execute_with_progress(plan, link, None)
+            .await?
+            .into_result()
     }
 
+    /// The packages that failed are in the result, and the others are installed.
     pub async fn execute_with_progress(
         &mut self,
         plan: InstallPlan,
@@ -245,14 +264,20 @@ impl Installer {
             return Ok(ExecuteResult::default());
         }
 
-        let mut error: Option<Error> = None;
+        let mut failures: Vec<PlanFailure> = Vec::new();
+        let mut fail = |name: &str, error: Error| {
+            failures.push(PlanFailure {
+                name: name.to_string(),
+                error,
+            });
+        };
         // Not installed, so the packages that need them are not installed either.
         let mut failed: Vec<&PlannedInstall> = Vec::new();
 
         let mut bottles: Vec<&PlannedInstall> = Vec::with_capacity(bottle_items.len());
         for item in &bottle_items {
             if let Err(e) = refuse_unknown_format(item) {
-                error = Some(e);
+                fail(&item.install_name, e);
                 failed.push(item);
             } else if needs_one_of(item, &failed) {
                 failed.push(item);
@@ -310,7 +335,7 @@ impl Installer {
                 tokio::select! {
                     result = rx.recv(), if downloads_open => match result {
                         None => downloads_open = false,
-                        Some(Err(e)) => error = Some(e),
+                        Some(Err((index, e))) => fail(&bottles[index].install_name, e),
                         Some(Ok(download)) => {
                             let job = BottleJob::new(download.index, bottles[download.index]);
                             report(InstallProgress::UnpackStarted {
@@ -321,10 +346,10 @@ impl Installer {
                             let downloader = self.downloader.clone();
                             let progress = download_progress.clone();
                             let limit = prepare_limit.clone();
-                            preparing.push(tokio::spawn(async move {
+                            let index = job.index;
+                            let task = tokio::spawn(async move {
                                 let _permit = limit.acquire_owned().await;
-                                let index = job.index;
-                                let outcome = prepare_bottle(
+                                prepare_bottle(
                                     store,
                                     cellar,
                                     downloader,
@@ -332,19 +357,18 @@ impl Installer {
                                     download.blob_path,
                                     progress,
                                 )
-                                .await;
-                                (index, outcome)
-                            }));
+                                .await
+                            });
+                            preparing.push(async move { (index, task.await) });
                         }
                     },
-                    Some(joined) = preparing.next() => match joined {
-                        Ok((index, Ok(entry))) => entries[index] = Some(entry),
-                        Ok((_, Err(e))) => error = Some(e),
-                        Err(e) => {
-                            error = Some(Error::ExecutionError {
-                                message: format!("bottle preparation task failed: {e}"),
-                            })
-                        }
+                    Some((index, joined)) = preparing.next() => match joined {
+                        Ok(Ok(entry)) => entries[index] = Some(entry),
+                        Ok(Err(e)) => fail(&bottles[index].install_name, e),
+                        Err(e) => fail(
+                            &bottles[index].install_name,
+                            Error::exec("bottle preparation task failed")(e),
+                        ),
                     },
                 }
 
@@ -359,7 +383,7 @@ impl Installer {
                                     finished.push(item);
                                 }
                                 Err(e) => {
-                                    error = Some(e);
+                                    fail(&item.install_name, e);
                                     // With a record, only its links are missing.
                                     if !self.is_installed(&item.install_name) {
                                         failed.push(item);
@@ -396,7 +420,7 @@ impl Installer {
                     finished.push(item);
                 }
                 Err(e) => {
-                    error = Some(e);
+                    fail(&item.install_name, e);
                     failed.push(item);
                 }
             }
@@ -411,9 +435,14 @@ impl Installer {
         }
         for name in positions.keys() {
             if let Err(e) = self.remove_leftovers(name) {
-                error = Some(e);
+                fail(name, e);
             }
         }
+        failures.sort_by_key(|failure| positions.get(&failure.name).copied());
+        failed.sort_by_key(|item| positions.get(&item.install_name).copied());
+        let left_out = (failed.iter().map(|item| item.install_name.clone()))
+            .filter(|name| failures.iter().all(|failure| failure.name != *name))
+            .collect();
         finished.sort_by_key(|item| positions.get(&item.install_name).copied());
         let mut notices = Vec::new();
         let mut post_install_failures = Vec::new();
@@ -447,15 +476,13 @@ impl Installer {
             }
         }
 
-        if let Some(e) = error {
-            return Err(e);
-        }
-
         Ok(ExecuteResult {
             installed,
             notices,
             post_install_failures,
             caveats,
+            failures,
+            left_out,
         })
     }
 

@@ -228,32 +228,10 @@ async fn install(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
     }
 
     let plan = installer.plan(&wanted).await?;
-    let planned: Vec<String> = plan.items.iter().map(|i| i.install_name.clone()).collect();
-    match installer
+    let result = installer
         .execute_with_progress(plan, true, Some(progress()))
-        .await
-    {
-        Ok(result) => Ok(report(result)),
-        Err(e) => {
-            let missing: Vec<String> = planned
-                .into_iter()
-                .filter(|name| !installer.is_installed(name))
-                .collect();
-            let problem = if missing.is_empty() {
-                "RuBrew did not finish".to_string()
-            } else {
-                format!("RuBrew could not install {}", missing.join(", "))
-            };
-            complain!("{}", sentence(&problem, &e));
-            if let Error::UnknownFormat { name } = &e {
-                let others: Vec<String> = missing.into_iter().filter(|m| m != name).collect();
-                if !others.is_empty() {
-                    complain!("RuBrew also did not install {}.", others.join(", "));
-                }
-            }
-            Ok(false)
-        }
-    }
+        .await?;
+    Ok(report(installer, result))
 }
 
 fn list(installer: &Installer) -> Result<bool, Error> {
@@ -308,12 +286,14 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
         match installer.upgrade(name, false, true, Some(progress())).await {
             Ok(result) => {
                 all_current = false;
-                say!(
-                    "Upgraded {name} from {} to {}.",
-                    new.installed_version,
-                    new.current_version
-                );
-                ok &= report(result);
+                if result.failures.is_empty() {
+                    say!(
+                        "Upgraded {name} from {} to {}.",
+                        new.installed_version,
+                        new.current_version
+                    );
+                }
+                ok &= report(installer, result);
             }
             // A package that it needs has no build, or one of them is in a new format.
             Err(e @ (Error::UnsupportedBottle { .. } | Error::UnknownFormat { .. })) if all => {
@@ -359,8 +339,9 @@ fn remove(installer: &mut Installer, names: Vec<String>) -> Result<bool, Error> 
     Ok(ok)
 }
 
-/// Says what the packages want the user to know. `false` when a setup step failed.
-fn report(result: zb_io::ExecuteResult) -> bool {
+/// Says what the packages want the user to know, and what went wrong with each
+/// one. `false` when something did.
+fn report(installer: &Installer, result: zb_io::ExecuteResult) -> bool {
     for caveats in result.caveats {
         say!("\nAbout {}:\n{}", caveats.name, caveats.text);
     }
@@ -370,7 +351,20 @@ fn report(result: zb_io::ExecuteResult) -> bool {
     for failure in &result.post_install_failures {
         complain!("The package is installed, but its setup did not finish: {failure}");
     }
-    result.post_install_failures.is_empty()
+    for zb_io::PlanFailure { name, error } in &result.failures {
+        // With a record, it is there, but not all of its links are.
+        let problem = if installer.is_installed(name) {
+            format!("RuBrew did not finish {name}")
+        } else {
+            format!("RuBrew could not install {name}")
+        };
+        complain!("{}", sentence(&problem, error));
+    }
+    if !result.left_out.is_empty() {
+        let names = result.left_out.join(", ");
+        complain!("RuBrew also did not install {names}.");
+    }
+    result.failures.is_empty() && result.post_install_failures.is_empty()
 }
 
 fn progress() -> Arc<ProgressCallback> {

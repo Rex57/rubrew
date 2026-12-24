@@ -21,7 +21,8 @@ impl Installer {
     /// leave the old cellar directory behind on disk (the leak this method
     /// exists to fix).
     ///
-    /// Returns an empty result when the package is already on its latest
+    /// The result names the packages that failed after that. Returns an empty
+    /// result when the package is already on its latest
     /// version, `Error::NotInstalled` when there is no existing installation.
     pub async fn upgrade(
         &mut self,
@@ -96,7 +97,7 @@ impl Installer {
             .downloader
             .download_streaming(requests, download_progress.clone());
         while let Some(result) = rx.recv().await {
-            let download = result?;
+            let download = result.map_err(|(_, e)| e)?;
             prepare_bottle(
                 self.store.clone(),
                 self.cellar.clone(),

@@ -110,6 +110,51 @@ async fn a_package_that_needs_a_refused_one_is_not_installed() {
 }
 
 #[tokio::test]
+async fn each_package_that_fails_has_its_own_reason() {
+    let computer = Computer::new(&[
+        padded("bad1", "1.0"),
+        package("bad2", "1.0").cellar(":padded"),
+        padded("bad3", "1.0"),
+        package("app", "1.0").needs("gone"),
+        package("gone", "1.0").broken(),
+        package("good", "1.0"),
+    ])
+    .await;
+
+    let two = computer.rubrew(&["install", "bad1", "bad3", "good"]);
+    two.ends(1);
+    assert_eq!(two.err, refusal("bad1") + &refusal("bad3"));
+    assert_eq!(computer.program("good").unwrap(), "good 1.0");
+    computer.ok(&["remove", "good"]);
+
+    let all = computer.rubrew(&["install", "good", "app", "bad3", "bad2", "bad1"]);
+    all.ends(1);
+    let mut lines: Vec<&str> = all.err.lines().collect();
+    assert_eq!(lines.pop(), Some("RuBrew also did not install app."));
+    lines.sort();
+    assert_eq!(lines.len(), 4, "{}", all.err);
+    for (line, name) in lines.iter().zip(["bad1", "bad2", "bad3"]) {
+        assert_eq!(*line, refusal(name).trim_end());
+    }
+    let gone = "RuBrew could not install gone: ";
+    assert!(lines[3].starts_with(gone), "{}", all.err);
+    assert_eq!(computer.ok(&["list"]).out, "good 1.0\n");
+}
+
+/// One package fails, and the setup of another one does.
+#[tokio::test]
+async fn a_failed_setup_beside_a_refused_package() {
+    let computer = Computer::new(&[padded("bad", "1.0"), package("hello", "1.0").setup()]).await;
+    computer.ok(&["list"]);
+    std::fs::write(computer.root.join("fail"), "").unwrap();
+    let run = computer.rubrew(&["install", "bad", "hello"]);
+    run.ends(1);
+    let setup = "The package is installed, but its setup did not finish: ";
+    assert!(run.err.contains(setup), "{}", run.err);
+    assert!(run.err.contains(&refusal("bad")), "{}", run.err);
+}
+
+#[tokio::test]
 async fn a_refused_new_version_leaves_the_old_one() {
     let new_app = || package("app", "2.0").needs("bad");
     for new in [

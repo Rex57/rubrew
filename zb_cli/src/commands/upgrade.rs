@@ -205,6 +205,7 @@ pub async fn execute(
                 Some(progress_callback.clone()),
             )
             .await
+            .and_then(zb_io::ExecuteResult::into_result)
         {
             Ok(result) => {
                 ui.step_ok().map_err(ui_error)?;

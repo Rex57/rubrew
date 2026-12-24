@@ -294,7 +294,8 @@ pub async fn execute_formula_plan(
 
     let result_val = installer
         .execute_with_progress(plan, !no_link, Some(progress_callback))
-        .await;
+        .await
+        .and_then(zb_io::ExecuteResult::into_result);
 
     {
         let bars = bars.lock().unwrap();

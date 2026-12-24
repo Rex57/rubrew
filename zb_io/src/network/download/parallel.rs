@@ -126,11 +126,12 @@ impl ParallelDownloader {
         Ok(results)
     }
 
+    /// An error comes with the index of its request.
     pub fn download_streaming(
         &self,
         requests: Vec<DownloadRequest>,
         progress: Option<DownloadProgressCallback>,
-    ) -> mpsc::Receiver<Result<DownloadResult, Error>> {
+    ) -> mpsc::Receiver<Result<DownloadResult, (usize, Error)>> {
         let (tx, rx) = mpsc::channel(requests.len().max(1));
         let missing = self.missing_urls(&requests);
         let downloader = self.downloader.clone();
@@ -154,14 +155,16 @@ impl ParallelDownloader {
                     let result =
                         Self::download_with_dedup(downloader, semaphore, inflight, req, progress)
                             .await;
-                    let _ = tx
-                        .send(result.map(|blob_path| DownloadResult {
+                    let result = match result {
+                        Ok(blob_path) => Ok(DownloadResult {
                             name,
                             sha256,
                             blob_path,
                             index,
-                        }))
-                        .await;
+                        }),
+                        Err(e) => Err((index, e)),
+                    };
+                    let _ = tx.send(result).await;
                 });
             }
         });
