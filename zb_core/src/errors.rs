@@ -52,6 +52,10 @@ pub enum Error {
         packages: usize,
         cellar: PathBuf,
     },
+    /// The package database is damaged, and there are no packages to know.
+    DamagedDatabase {
+        path: PathBuf,
+    },
     DependencyCycle {
         cycle: Vec<String>,
     },
@@ -124,6 +128,9 @@ impl fmt::Display for Error {
                 "the package database is missing or damaged ({packages} packages in {})",
                 cellar.display()
             ),
+            Error::DamagedDatabase { path } => {
+                write!(f, "the package database {} is damaged", path.display())
+            }
             Error::DependencyCycle { cycle } => {
                 let rendered = cycle.join(" -> ");
                 write!(f, "dependency cycle detected: {rendered}")

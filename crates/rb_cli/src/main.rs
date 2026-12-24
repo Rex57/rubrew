@@ -399,6 +399,11 @@ fn sentence(problem: &str, error: &Error) -> String {
              and deleted nothing.\nPackages on the disk: {packages}, in {}",
             cellar.display()
         ),
+        Error::DamagedDatabase { path } => format!(
+            "RuBrew stopped: its package database is damaged, and no packages are on the disk. \
+             Delete it and run the command again: {}",
+            path.display()
+        ),
         other => format!("{problem}: {other}"),
     }
 }

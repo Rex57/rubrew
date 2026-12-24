@@ -583,3 +583,92 @@ async fn a_folder_that_rubrew_does_not_know() {
     computer.ok(&["install", "hello"]);
     assert!(later.join("README").exists());
 }
+
+/// Each command stops at a damaged database, also with no package on the disk.
+/// `damage` gets the path of the database.
+async fn stops_with_no_packages(damage: impl Fn(&Path)) {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["list"]);
+    let file = database(&computer);
+    damage(&file);
+    let before = snapshot(&computer.root);
+
+    for args in [
+        &["list"][..],
+        &["install", "hello"],
+        &["upgrade"],
+        &["remove", "hello"],
+    ] {
+        let run = computer.rubrew(args);
+        assert_eq!(
+            run.err,
+            format!(
+                "RuBrew stopped: its package database is damaged, and no packages are on the \
+                 disk. Delete it and run the command again: {}\n",
+                file.display()
+            )
+        );
+        assert_eq!((run.code, run.out.as_str()), (Some(1), ""));
+        assert!(before == snapshot(&computer.root), "{args:?} made a change");
+    }
+
+    // What the sentence says works.
+    if file.is_dir() {
+        std::fs::remove_dir(&file).unwrap();
+    } else {
+        std::fs::remove_file(&file).unwrap();
+    }
+    hello_works(&computer);
+}
+
+#[tokio::test]
+async fn no_packages_and_the_file_is_text() {
+    stops_with_no_packages(|file| std::fs::write(file, "no database ".repeat(1000)).unwrap()).await;
+}
+
+#[tokio::test]
+async fn no_packages_and_the_second_half_is_cut_off() {
+    stops_with_no_packages(|file| {
+        let bytes = std::fs::read(file).unwrap();
+        std::fs::write(file, &bytes[..bytes.len() / 2]).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_packages_and_a_folder_is_in_its_place() {
+    stops_with_no_packages(|file| {
+        std::fs::remove_file(file).unwrap();
+        std::fs::create_dir(file).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_packages_and_a_link_into_a_folder_that_is_gone() {
+    stops_with_no_packages(|file| {
+        std::fs::remove_file(file).unwrap();
+        symlink("gone/zb.sqlite3", file).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_packages_and_no_damage() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    hello_works(&computer);
+    std::fs::remove_file(database(&computer)).unwrap();
+    hello_works(&computer);
+    std::fs::write(database(&computer), "").unwrap();
+    hello_works(&computer);
+
+    let mut other = Connection::open(database(&computer)).unwrap();
+    let hold = other
+        .transaction_with_behavior(TransactionBehavior::Exclusive)
+        .unwrap();
+    let list = start(&computer, &["list"]);
+    std::thread::sleep(Duration::from_secs(1));
+    drop(hold);
+    let run: Run = list.wait_with_output().unwrap().into();
+    assert_eq!((run.code, run.err.as_str()), (Some(0), ""));
+}

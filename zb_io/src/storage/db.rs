@@ -46,7 +46,8 @@ impl Database {
 
     /// Stop when packages are on the disk and the database at `path` is not
     /// the one that knows them: a new one in its place would make each package
-    /// look like waste. For use before `open`; it changes nothing.
+    /// look like waste. With no packages, stop only when the file is damaged.
+    /// For use before `open`; it changes nothing.
     pub(crate) fn check(path: &Path, cellar: &Cellar) -> Result<(), Error> {
         // The folders first: a package has a record or a note before its
         // folder is there, and as long as it is there.
@@ -55,21 +56,35 @@ impl Database {
             .into_iter()
             .map(|keg| keg.name)
             .collect();
-        if !packages.is_empty() && !Self::knows(path, &packages)? {
-            return Err(Error::LostDatabase {
-                packages: packages.len(),
-                cellar: cellar.dir().to_path_buf(),
+        if Self::knows(path, &packages)? {
+            return Ok(());
+        }
+        if packages.is_empty() {
+            return Err(Error::DamagedDatabase {
+                path: path.to_path_buf(),
             });
         }
-        Ok(())
+        Err(Error::LostDatabase {
+            packages: packages.len(),
+            cellar: cellar.dir().to_path_buf(),
+        })
     }
 
     /// Whether `path` is a healthy database with records, or with a note for
-    /// each of `packages` (a first install that stopped in the middle).
+    /// each of `packages` (a first install that stopped in the middle). With no
+    /// packages, a file that `open` can make or fill is also good.
     fn knows(path: &Path, packages: &BTreeSet<String>) -> Result<bool, Error> {
         match path.metadata() {
             Ok(file) if file.is_file() && file.len() > 0 => {}
-            Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(file) if file.is_file() => return Ok(packages.is_empty()),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let into_no_folder = path.read_link().is_ok_and(|target| {
+                    let target = path.with_file_name(target);
+                    target.parent().is_some_and(|folder| !folder.exists())
+                });
+                return Ok(packages.is_empty() && !into_no_folder);
+            }
+            Err(e) if e.kind() != ErrorKind::NotADirectory => {
                 return Err(Error::store("failed to read the package database")(e));
             }
             _ => return Ok(false),
@@ -81,6 +96,9 @@ impl Database {
             let health: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
             if health != "ok" {
                 return Ok(false);
+            }
+            if packages.is_empty() {
+                return Ok(true);
             }
             let has_records = "SELECT EXISTS (SELECT 1 FROM installed_kegs)";
             if conn.query_row(has_records, [], |row| row.get(0))? {
