@@ -286,10 +286,14 @@ async fn upgrade(installer: &mut Installer, names: Vec<String>) -> Result<bool, 
                 continue;
             }
         };
+        // Another one when Homebrew gave the package a new name.
+        let new_name = installer.package_name(name).await?;
         match installer.upgrade(name, false, true, Some(progress())).await {
             Ok(result) => {
                 all_current = false;
-                if result.failures.is_empty() {
+                if installer.is_installed(&new_name)
+                    && result.failures.iter().all(|f| f.name != new_name)
+                {
                     say!(
                         "Upgraded {name} from {} to {}.",
                         new.installed_version,

@@ -254,6 +254,39 @@ async fn an_installed_old_name_beside_the_new_one() {
     assert_eq!(computer.program("hello").unwrap(), "hello 1.0");
 }
 
+/// The upgraded package is complete, and a new one that it needs is not.
+#[tokio::test]
+async fn an_upgrade_that_brings_a_package_that_fails() {
+    for new in ["hello", "hi"] {
+        let computer = with_a_new_name().await;
+        let mut package_2 = package(new, "2.0").needs("dep");
+        if new == "hi" {
+            package_2 = package_2.listed("oldnames", json!(["hello"]));
+        }
+        computer.serve(&[package_2, package("dep", "1.0")]).await;
+        std::fs::write(computer.root.join("bin/dep"), "my own file").unwrap();
+
+        let upgrade = computer.rubrew(&["upgrade"]);
+        upgrade.ends(1);
+        let text = "Upgraded hello from 1.0 to 2.0.\n";
+        assert!(upgrade.out.contains(text), "{}", upgrade.out);
+        let (reason, rest) = upgrade.err.split_once('\n').unwrap();
+        assert!(
+            reason.starts_with("RuBrew did not finish dep: "),
+            "{reason}"
+        );
+        assert_eq!(rest, not_complete("dep"));
+        assert_eq!(computer.program(new).unwrap(), format!("{new} 2.0"));
+    }
+
+    // The package itself fails: no line.
+    let computer = with_a_new_name().await;
+    std::fs::write(computer.root.join("bin/hi"), "my own file").unwrap();
+    let upgrade = computer.rubrew(&["upgrade"]);
+    upgrade.ends(1);
+    assert!(!upgrade.out.contains("Upgraded"), "{}", upgrade.out);
+}
+
 /// `change` meets a file of the user in the place of a link.
 fn meets_a_file(computer: &Computer, change: &str, version: &str) {
     let own = computer.root.join("bin/hello");
