@@ -178,9 +178,14 @@ async fn an_upgrade_killed_after_the_old_version_is_gone() {
 
 /// Hello 1.0 is installed, and the list has it as hi 2.0 now.
 async fn with_a_new_name() -> Computer {
+    with_a_new_name_by("oldnames").await
+}
+
+/// `key` is where the entry of hi has the name hello.
+async fn with_a_new_name_by(key: &str) -> Computer {
     let computer = Computer::new(&[package("hello", "1.0"), package("hi", "2.0")]).await;
     computer.ok(&["install", "hello"]);
-    let hi = package("hi", "2.0").listed("oldnames", json!(["hello"]));
+    let hi = package("hi", "2.0").listed(key, json!(["hello"]));
     computer.serve(&[hi]).await;
     computer.age_list();
     computer
@@ -197,7 +202,16 @@ fn only_hi_is_there(computer: &Computer) {
 
 #[tokio::test]
 async fn an_upgrade_to_a_new_name() {
-    let computer = with_a_new_name().await;
+    an_upgrade_to_hi("oldnames").await;
+}
+
+#[tokio::test]
+async fn an_upgrade_to_a_package_with_the_name_as_an_alias() {
+    an_upgrade_to_hi("aliases").await;
+}
+
+async fn an_upgrade_to_hi(key: &str) {
+    let computer = with_a_new_name_by(key).await;
     let upgrade = computer.ok(&["upgrade"]);
     let text = "Upgraded hello from 1.0 to 2.0.";
     assert!(upgrade.out.contains(text), "{}", upgrade.out);
@@ -248,10 +262,12 @@ async fn an_unfinished_old_name_beside_the_complete_new_one() {
 /// A record of the old name, and its folder, stay.
 #[tokio::test]
 async fn an_installed_old_name_beside_the_new_one() {
-    let computer = with_a_new_name().await;
-    computer.ok(&["install", "hi"]);
-    assert_eq!(computer.ok(&["list"]).out, "hello 1.0\nhi 2.0\n");
-    assert_eq!(computer.program("hello").unwrap(), "hello 1.0");
+    for key in ["oldnames", "aliases"] {
+        let computer = with_a_new_name_by(key).await;
+        computer.ok(&["install", "hi"]);
+        assert_eq!(computer.ok(&["list"]).out, "hello 1.0\nhi 2.0\n");
+        assert_eq!(computer.program("hello").unwrap(), "hello 1.0");
+    }
 }
 
 /// The upgraded package is complete, and a new one that it needs is not.

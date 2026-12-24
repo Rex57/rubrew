@@ -502,7 +502,9 @@ impl Installer {
     /// The package has its record, its links and its setup. Its own note goes
     /// last: until then, the next install comes here again.
     fn complete(&self, item: &PlannedInstall) -> Result<(), Error> {
-        for name in item.formula.oldnames.iter().chain([&item.install_name]) {
+        // An upgrade also follows an alias.
+        let other_names = item.formula.aliases.iter().chain(&item.formula.oldnames);
+        for name in other_names.chain([&item.install_name]) {
             self.remove_leftovers(name)?;
         }
         self.db
