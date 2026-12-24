@@ -31,5 +31,5 @@ jobs:
       - run: rustup toolchain install && rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
       - run: python3 -I tools/check_docs.py .

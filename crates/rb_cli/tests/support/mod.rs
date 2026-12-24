@@ -124,7 +124,7 @@ impl Package {
         const SETUP: &str = "#!/bin/sh
             cd \"$1\" && touch setup-runs || exit 1
             trap 'rm setup-runs' EXIT
-            while [ -e hold ]; do kill -0 $PPID || exit 1; sleep 0.05; done
+            while [ -e hold ]; do kill -0 $PPID 2>/dev/null || exit 1; sleep 0.05; done
             [ ! -e fail ] && touch setup-result";
         self.file("libexec/setup", SETUP).listed(
             "post_install_steps",
