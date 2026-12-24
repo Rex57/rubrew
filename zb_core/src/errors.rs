@@ -56,6 +56,10 @@ pub enum Error {
     DamagedDatabase {
         path: PathBuf,
     },
+    /// The package database can be read, and not changed.
+    ReadOnlyDatabase {
+        path: PathBuf,
+    },
     DependencyCycle {
         cycle: Vec<String>,
     },
@@ -130,6 +134,9 @@ impl fmt::Display for Error {
             ),
             Error::DamagedDatabase { path } => {
                 write!(f, "the package database {} is damaged", path.display())
+            }
+            Error::ReadOnlyDatabase { path } => {
+                write!(f, "cannot write the package database {}", path.display())
             }
             Error::DependencyCycle { cycle } => {
                 let rendered = cycle.join(" -> ");

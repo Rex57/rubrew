@@ -203,6 +203,7 @@ impl Installer {
         if let Some(path) = self.db.file().map(Path::to_path_buf) {
             Database::check(&path, &self.cellar)?;
             self.db = Database::open(&path)?;
+            self.db.check_writable(&path)?;
         }
         if self.api_client.is_signed() {
             let cache = open_or_replace_api_cache(&self.cache_dir.join(SIGNED_LIST))

@@ -409,6 +409,10 @@ fn sentence(problem: &str, error: &Error) -> String {
              Delete it and run the command again: {}",
             path.display()
         ),
+        Error::ReadOnlyDatabase { path } => format!(
+            "RuBrew cannot write its package database: {}. Check who owns the folder.",
+            path.display()
+        ),
         other => format!("{problem}: {other}"),
     }
 }

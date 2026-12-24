@@ -378,6 +378,42 @@ async fn a_database_that_is_locked_is_not_damaged() {
     assert!(!run.err.contains("damaged"), "{}", run.err);
 }
 
+#[tokio::test]
+async fn a_database_that_cannot_be_written() {
+    let computer = with_two_packages().await;
+    let file = database(&computer);
+    for (path, locked, open) in [
+        (file.as_path(), 0o444, 0o644),
+        (file.parent().unwrap(), 0o555, 0o755),
+    ] {
+        let set_mode = |mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(locked);
+        for args in [
+            &["install", "three"][..],
+            &["upgrade"],
+            &["upgrade", "hello"],
+            &["remove", "hello"],
+        ] {
+            let run = computer.rubrew(args);
+            run.ends(1);
+            assert_eq!(
+                run.err,
+                format!(
+                    "RuBrew cannot write its package database: {}. Check who owns the folder.\n",
+                    file.canonicalize().unwrap().display()
+                )
+            );
+            assert_eq!(run.out, "");
+        }
+        assert_eq!(computer.ok(&["list"]).out, "hello 1.0\ntwo 1.0\n");
+        set_mode(open);
+        assert_eq!(computer.program("hello").unwrap(), "hello 1.0");
+    }
+    computer.ok(&["upgrade"]);
+}
+
 /// Kill a command that removes hello when the links are gone and the record is
 /// not: the database never ends the removal of the record.
 async fn kill_after_the_links(computer: &Computer, args: &[&str]) {

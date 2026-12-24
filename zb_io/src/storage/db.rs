@@ -128,6 +128,21 @@ impl Database {
         })
     }
 
+    /// Stop before a change when the file or its folder is read-only.
+    pub(crate) fn check_writable(&self, path: &Path) -> Result<(), Error> {
+        let write = || {
+            // Without a commit, dropping it takes the change back.
+            let tx = self.conn.unchecked_transaction()?;
+            tx.pragma_update(None, "user_version", Self::SCHEMA_VERSION)
+        };
+        write().map_err(|e: rusqlite::Error| match e.sqlite_error_code() {
+            Some(ErrorCode::ReadOnly) => Error::ReadOnlyDatabase {
+                path: path.to_path_buf(),
+            },
+            _ => Error::store("failed to write the package database")(e),
+        })
+    }
+
     /// The file of the database, if it is in one.
     pub(crate) fn file(&self) -> Option<&Path> {
         self.conn
