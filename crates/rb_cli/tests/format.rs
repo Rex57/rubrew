@@ -2,6 +2,8 @@
 
 mod support;
 
+use std::os::unix::fs::PermissionsExt;
+
 use support::{Computer, Package, names_in, package};
 
 const PADDED: &str = "/opt/homebrew/.brew-padded-arm64-0000/Cellar/bad/1.0/lib";
@@ -56,6 +58,22 @@ async fn the_text_in_a_program_file() {
     program.extend(PADDED.as_bytes());
     program.extend(b"\0\xff\xfe");
     is_refused(package("bad", "1.0").file("bin/tool", program), 1).await;
+}
+
+#[tokio::test]
+async fn a_file_that_nobody_can_read() {
+    // The second one is a program: the relocation looks at it in another way.
+    for path in ["share/secret", "bin/tool"] {
+        is_refused(package("bad", "1.0").file_with_mode(path, PADDED, 0), 1).await;
+
+        let good = package("good", "1.0").file_with_mode(path, "text", 0);
+        let computer = Computer::new(&[good]).await;
+        computer.ok(&["install", "good"]);
+        assert_eq!(computer.program("good").unwrap(), "good 1.0");
+        let file = computer.root.join("Cellar/good/1.0").join(path);
+        let mode = std::fs::metadata(file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0);
+    }
 }
 
 #[tokio::test]

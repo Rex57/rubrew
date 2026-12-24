@@ -42,8 +42,8 @@ pub struct Package {
     pub builds: Vec<String>,
     /// The placement value in the list.
     pub cellar: String,
-    /// More files in the package: a path and what is in it.
-    pub files: Vec<(String, Vec<u8>)>,
+    /// More files in the package: a path, what is in it, and its mode.
+    pub files: Vec<(String, Vec<u8>, u32)>,
     /// Links in the package: a path and its target.
     pub links: Vec<(String, String)>,
     /// More keys of its entry in the list.
@@ -98,8 +98,12 @@ impl Package {
         self
     }
 
-    pub fn file(mut self, path: &str, content: impl Into<Vec<u8>>) -> Self {
-        self.files.push((path.into(), content.into()));
+    pub fn file(self, path: &str, content: impl Into<Vec<u8>>) -> Self {
+        self.file_with_mode(path, content, 0o755)
+    }
+
+    pub fn file_with_mode(mut self, path: &str, content: impl Into<Vec<u8>>, mode: u32) -> Self {
+        self.files.push((path.into(), content.into(), mode));
         self
     }
 
@@ -142,11 +146,11 @@ impl Package {
             flate2::Compression::fast(),
         ));
         let program = format!("#!/bin/sh\necho {} {}\n", self.name, self.version);
-        let program = (format!("bin/{}", self.name), program.into_bytes());
-        for (path, content) in [&program].into_iter().chain(&self.files) {
+        let program = (format!("bin/{}", self.name), program.into_bytes(), 0o755);
+        for (path, content, mode) in [&program].into_iter().chain(&self.files) {
             let mut header = tar::Header::new_gnu();
             header.set_size(content.len() as u64);
-            header.set_mode(0o755);
+            header.set_mode(*mode);
             let path = format!("{}/{}/{path}", self.name, self.version);
             tar.append_data(&mut header, path, content.as_slice())
                 .unwrap();

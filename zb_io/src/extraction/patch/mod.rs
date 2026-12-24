@@ -1,5 +1,6 @@
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use memchr::memmem;
@@ -28,8 +29,27 @@ pub use macos::relocate_keg;
 /// built in. Such a bottle holds paths that the relocation does not know.
 const PADDED_BUILD_FOLDER: &[u8] = b"/.brew-padded-";
 
-/// Whether a file or a link in `folder` names the folder of a padded build.
-pub(crate) fn is_padded(folder: &Path) -> Result<bool, Error> {
+/// Read a file, also one that its owner has no right to read. Its mode is the
+/// same after that.
+pub(crate) fn read_any_mode(path: &Path) -> io::Result<Vec<u8>> {
+    match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            let old = fs::metadata(path)?.permissions();
+            fs::set_permissions(path, fs::Permissions::from_mode(old.mode() | 0o400))?;
+            let content = fs::read(path);
+            fs::set_permissions(path, old)?;
+            content
+        }
+        content => content,
+    }
+}
+
+/// Whether a file or a link in `folder` names the folder of a padded build. A
+/// file that `read` has no right to read may do so, and counts as one.
+pub(crate) fn is_padded(
+    folder: &Path,
+    read: fn(&Path) -> io::Result<Vec<u8>>,
+) -> Result<bool, Error> {
     let entries = walkdir::WalkDir::new(folder)
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
@@ -40,14 +60,13 @@ pub(crate) fn is_padded(folder: &Path) -> Result<bool, Error> {
             let content = if entry.path_is_symlink() {
                 fs::read_link(entry.path()).map(|to| to.into_os_string().into_encoded_bytes())
             } else if entry.file_type().is_file() {
-                fs::read(entry.path())
+                read(entry.path())
             } else {
                 return Ok(false);
             };
             match content {
                 Ok(content) => Ok(memmem::find(&content, PADDED_BUILD_FOLDER).is_some()),
-                // The relocation also leaves such a file as it is.
-                Err(e) if e.kind() == ErrorKind::PermissionDenied => Ok(false),
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => Ok(true),
                 Err(e) => Err(Error::store("failed to read an unpacked file")(e)),
             }
         })
@@ -58,6 +77,16 @@ pub(crate) fn is_padded(folder: &Path) -> Result<bool, Error> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_file_that_stays_unreadable_counts_as_padded() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("secret");
+        fs::write(&file, "text").unwrap();
+        let denied = |_: &Path| Err(ErrorKind::PermissionDenied.into());
+        assert!(is_padded(folder.path(), denied).unwrap());
+        assert!(!is_padded(folder.path(), read_any_mode).unwrap());
+    }
+
     /// Only reads. Run it with `cargo test -p zb_io real_packages -- --ignored`.
     #[test]
     #[ignore = "needs real packages in /opt/rubrew"]
@@ -65,7 +94,11 @@ mod tests {
         let mut packages = 0;
         for package in fs::read_dir("/opt/rubrew/Cellar").unwrap() {
             let package = package.unwrap().path();
-            assert!(!is_padded(&package).unwrap(), "{}", package.display());
+            assert!(
+                !is_padded(&package, |path| fs::read(path)).unwrap(),
+                "{}",
+                package.display()
+            );
             packages += 1;
         }
         assert!(packages > 0);

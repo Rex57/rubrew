@@ -3,9 +3,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use zb_core::Error;
 
-use crate::extraction::patch::is_padded;
 #[cfg(target_os = "linux")]
 use crate::extraction::patch::linux::patch_placeholders;
+use crate::extraction::patch::{is_padded, read_any_mode};
 
 #[cfg(target_os = "macos")]
 use crate::extraction::patch::macos::relocate_keg;
@@ -121,7 +121,7 @@ impl Cellar {
         version: &str,
         build_prefix: &str,
     ) -> Result<(), Error> {
-        if is_padded(extracted_root)? {
+        if is_padded(extracted_root, read_any_mode)? {
             return Err(Error::UnknownFormat {
                 name: name.to_string(),
             });
