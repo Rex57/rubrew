@@ -4,6 +4,7 @@ mod support;
 
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, TransactionBehavior};
@@ -616,6 +617,46 @@ async fn an_unknown_version_after_the_last_remove() {
         );
     }
     assert_eq!(computer.kegs("hello"), ["0.9"]);
+}
+
+/// The only package comes and goes: a database with no records is not a lost one.
+#[tokio::test]
+async fn a_list_and_an_install_while_the_last_package_goes() {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["list"]);
+    let ended = AtomicBool::new(false);
+    let beside = |args: &[&str]| {
+        let (mut runs, mut stops) = (0, 0);
+        while !ended.load(Ordering::Relaxed) {
+            let run = computer.rubrew(args);
+            runs += 1;
+            if run.err.contains("missing or damaged") {
+                stops += 1;
+            } else {
+                run.ends(0);
+            }
+        }
+        println!("{args:?}: {stops} of {runs}");
+        stops
+    };
+    std::thread::scope(|scope| {
+        let list = scope.spawn(|| beside(&["list"]));
+        let install = scope.spawn(|| beside(&["install", "hello"]));
+        let mut stops = 0;
+        for _ in 0..60 {
+            for change in ["install", "remove"] {
+                let run = computer.rubrew(&[change, "hello"]);
+                stops += usize::from(run.code != Some(0));
+            }
+        }
+        ended.store(true, Ordering::Relaxed);
+        let all = (list.join().unwrap(), install.join().unwrap(), stops);
+        assert_eq!(
+            all,
+            (0, 0, 0),
+            "false stops of list, install and the changes"
+        );
+    });
 }
 
 /// Each command stops at a damaged database, also with no package on the disk.

@@ -49,26 +49,35 @@ impl Database {
     /// look like waste. With no packages, stop only when the file is damaged.
     /// For use before `open`; it changes nothing.
     pub(crate) fn check(path: &Path, cellar: &Cellar) -> Result<(), Error> {
+        let folders = || -> Result<BTreeSet<(String, String)>, Error> {
+            let kegs = cellar.list_kegs()?.into_iter();
+            Ok(kegs.map(|keg| (keg.name, keg.version)).collect())
+        };
         // The folders first: a package has a record or a note before its
         // folder is there, and as long as it is there.
-        let packages: BTreeSet<(String, String)> = cellar
-            .list_kegs()?
-            .into_iter()
-            .map(|keg| (keg.name, keg.version))
-            .collect();
-        if Self::knows(path, &packages)? {
-            return Ok(());
+        let mut packages = folders()?;
+        while !Self::knows(path, &packages)? {
+            // Another program may have removed one since. If not, it is lost.
+            let now = folders()?;
+            if now == packages {
+                return Err(Self::lost(path, cellar, &packages));
+            }
+            packages = now;
         }
+        Ok(())
+    }
+
+    fn lost(path: &Path, cellar: &Cellar, packages: &BTreeSet<(String, String)>) -> Error {
         if packages.is_empty() {
-            return Err(Error::DamagedDatabase {
+            return Error::DamagedDatabase {
                 path: path.to_path_buf(),
-            });
+            };
         }
         let names: BTreeSet<&String> = packages.iter().map(|(name, _)| name).collect();
-        Err(Error::LostDatabase {
+        Error::LostDatabase {
             packages: names.len(),
             cellar: cellar.dir().to_path_buf(),
-        })
+        }
     }
 
     /// Whether `path` is a healthy database with records, or with a note for
@@ -101,6 +110,8 @@ impl Database {
             if packages.is_empty() {
                 return Ok(true);
             }
+            // The records and the notes of one moment.
+            let conn = conn.unchecked_transaction()?;
             let has_records = "SELECT EXISTS (SELECT 1 FROM installed_kegs)";
             if conn.query_row(has_records, [], |row| row.get(0))? {
                 return Ok(true);
