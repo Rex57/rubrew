@@ -351,6 +351,35 @@ impl Computer {
         child.wait().unwrap();
     }
 
+    pub fn database(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.root.join("db/zb.sqlite3")).unwrap()
+    }
+
+    /// The number of notes about a change that did not end.
+    pub fn unfinished(&self) -> i64 {
+        self.database()
+            .query_row("SELECT COUNT(*) FROM unfinished", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    /// The database never ends a command that makes this `change` to a table.
+    pub fn hold_database(&self, change: &str) {
+        self.database()
+            .execute_batch(&format!(
+                "CREATE VIEW endless AS WITH RECURSIVE n(i) AS
+                     (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n;
+                 CREATE TRIGGER hold BEFORE {change}
+                     BEGIN SELECT COUNT(*) FROM endless; END;"
+            ))
+            .unwrap();
+    }
+
+    pub fn release_database(&self) {
+        self.database()
+            .execute_batch("DROP TRIGGER hold; DROP VIEW endless")
+            .unwrap();
+    }
+
     /// Like `rubrew`, and the command must end with 0.
     #[track_caller]
     pub fn ok(&self, args: &[&str]) -> Run {

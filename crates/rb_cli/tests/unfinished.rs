@@ -4,8 +4,8 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
+use std::time::Duration;
 
-use rusqlite::Connection;
 use support::{Computer, Run, names_in, package, wait_until};
 
 const CURRENT: &str = "Everything is up to date.\n";
@@ -50,26 +50,6 @@ fn nothing_is_left(computer: &Computer) {
     assert_eq!(again.err, "hello is not installed.\n");
 }
 
-/// The database never ends a command that changes `table` as `change` says.
-fn hold(computer: &Computer, change: &str) {
-    let database = Connection::open(computer.root.join("db/zb.sqlite3")).unwrap();
-    database
-        .execute_batch(&format!(
-            "CREATE VIEW endless AS WITH RECURSIVE n(i) AS
-                 (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n;
-             CREATE TRIGGER hold BEFORE {change}
-                 BEGIN SELECT COUNT(*) FROM endless; END;"
-        ))
-        .unwrap();
-}
-
-fn release(computer: &Computer) {
-    Connection::open(computer.root.join("db/zb.sqlite3"))
-        .unwrap()
-        .execute_batch("DROP TRIGGER hold; DROP VIEW endless")
-        .unwrap();
-}
-
 /// The signal comes while the first setup step runs.
 async fn a_setup_stopped_by(signal: &str) {
     let computer = Computer::new(&[package("hello", "1.0").setup()]).await;
@@ -93,6 +73,46 @@ async fn a_setup_stopped_by(signal: &str) {
     computer.ok(&["install", "hello"]);
     assert!(result.exists(), "the setup did not run again");
     is_complete(&computer, "1.0");
+}
+
+/// The signal comes in the middle of the download of hello.
+#[tokio::test]
+async fn a_download_that_was_stopped() {
+    for signal in ["-INT", "-KILL"] {
+        let slow = package("hello", "1.0").delay(Duration::from_secs(20));
+        // It is complete before the stop, also when it was installed just now.
+        let lib = package("lib", "1.0");
+        for needs_lib in [false, true] {
+            let hello = if needs_lib {
+                slow.clone().needs("lib")
+            } else {
+                slow.clone()
+            };
+            let computer = Computer::new(&[hello.clone(), lib.clone()]).await;
+            let mut install = computer.start(&["install", "hello"]);
+            computer.wait_for_download(&hello).await;
+            if needs_lib {
+                wait_until(|| computer.unfinished() == 0 && computer.program("lib").is_some());
+            }
+            Command::new("kill")
+                .args([signal, &install.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(!install.wait().unwrap().success());
+
+            let upgrade = computer.ok(&["upgrade"]);
+            assert_eq!((upgrade.out.as_str(), upgrade.err.as_str()), (CURRENT, ""));
+            assert_eq!(computer.unfinished(), 0);
+            let there = if needs_lib { &["lib"][..] } else { &[] };
+            assert_eq!(names_in(&computer.root.join("Cellar")), there);
+
+            computer
+                .serve(&[package("hello", "1.0"), lib.clone()])
+                .await;
+            computer.ok(&["install", "hello"]);
+            is_complete(&computer, "1.0");
+        }
+    }
 }
 
 #[tokio::test]
@@ -132,9 +152,9 @@ async fn a_killed_upgrade(change: &str, kegs: &[&str]) -> Computer {
     computer.ok(&["install", "hello"]);
     computer.serve(&[package("hello", "2.0")]).await;
     computer.age_list();
-    hold(&computer, change);
+    computer.hold_database(change);
     computer.kill_when(&["upgrade"], || computer.kegs("hello") == kegs);
-    release(&computer);
+    computer.release_database();
     upgrade_says_it(&computer);
     computer
 }
@@ -210,10 +230,10 @@ async fn a_remove_that_stopped_after_its_record_is_gone() {
 
     // The folder is gone too, and the note is not.
     computer.ok(&["install", "hello"]);
-    hold(&computer, "DELETE ON unfinished");
+    computer.hold_database("DELETE ON unfinished");
     let folder = computer.root.join("Cellar/hello");
     computer.kill_when(&["remove", "hello"], || !folder.exists());
-    release(&computer);
+    computer.release_database();
     removes_the_rest(&computer);
 }
 

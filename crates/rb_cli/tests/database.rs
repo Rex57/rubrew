@@ -5,7 +5,7 @@ mod support;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::{Connection, TransactionBehavior};
 use support::{Computer, Package, Run, names_in, package, says_it_waits, snapshot};
@@ -236,34 +236,14 @@ async fn a_first_install_killed_after_the_download() {
 /// Another package installs after the kill, or the same one does.
 #[tokio::test]
 async fn a_first_install_killed_after_the_package_folder() {
-    let hello = package("hello", "1.0").delay(Duration::from_secs(1));
-    let computer = Computer::new(&[hello.clone(), package("two", "1.0")]).await;
+    let computer = Computer::new(&[package("hello", "1.0"), package("two", "1.0")]).await;
+    computer.ok(&["list"]);
     let keg = computer.root.join("Cellar/hello/1.0");
     let kill = || {
         // Holds the install before its record: the folder is there.
-        let mut child = computer.start(&["install", "hello"]);
-        let notes = "SELECT COUNT(*) FROM unfinished";
-        let begin = Instant::now();
-        let mut database = loop {
-            assert!(begin.elapsed() < Duration::from_secs(20), "no note");
-            if let Ok(database) = Connection::open(database(&computer))
-                && database.query_row(notes, [], |row| row.get(0)) == Ok(1)
-            {
-                break database;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        // A reader: the install can write its record, but not commit it.
-        let hold = database.transaction().unwrap();
-        hold.query_row(notes, [], |row| row.get::<_, i64>(0))
-            .unwrap();
-        while !keg.exists() {
-            assert!(begin.elapsed() < Duration::from_secs(20), "no folder");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        child.kill().unwrap();
-        child.wait().unwrap();
-        drop(hold);
+        computer.hold_database("INSERT ON installed_kegs");
+        computer.kill_when(&["install", "hello"], || keg.exists());
+        computer.release_database();
         assert_eq!(computer.ok(&["list"]).out, "No packages are installed.\n");
         assert!(keg.exists());
     };
@@ -278,11 +258,13 @@ async fn a_first_install_killed_after_the_package_folder() {
 
 #[tokio::test]
 async fn a_first_install_killed_after_the_record() {
-    let slow = package("slow", "1.0").delay(Duration::from_secs(20));
-    let computer = Computer::new(&[package("hello", "1.0"), slow]).await;
-    computer.kill_when(&["install", "hello", "slow"], || {
+    let computer = Computer::new(&[package("hello", "1.0")]).await;
+    computer.ok(&["list"]);
+    computer.hold_database("INSERT ON keg_files");
+    computer.kill_when(&["install", "hello"], || {
         computer.ok(&["list"]).out == "hello 1.0\n"
     });
+    computer.release_database();
     // The worst moment is before the links, and a test cannot stop it there.
     let links = ["bin/hello", "opt/hello"].map(|link| computer.root.join(link));
     for link in &links {
@@ -410,20 +392,9 @@ async fn a_database_that_cannot_be_written() {
 /// Kill a command that removes hello when the links are gone and the record is
 /// not: the database never ends the removal of the record.
 async fn kill_after_the_links(computer: &Computer, args: &[&str]) {
-    Connection::open(database(computer))
-        .unwrap()
-        .execute_batch(
-            "CREATE VIEW endless AS WITH RECURSIVE n(i) AS
-                 (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n;
-             CREATE TRIGGER hold BEFORE DELETE ON installed_kegs
-                 BEGIN SELECT COUNT(*) FROM endless; END;",
-        )
-        .unwrap();
+    computer.hold_database("DELETE ON installed_kegs");
     computer.kill_when(args, || !computer.root.join("bin/hello").is_symlink());
-    Connection::open(database(computer))
-        .unwrap()
-        .execute_batch("DROP TRIGGER hold; DROP VIEW endless")
-        .unwrap();
+    computer.release_database();
     assert_eq!(computer.ok(&["list"]).out, "hello 1.0\n");
 }
 

@@ -287,16 +287,6 @@ impl Installer {
             }
         }
 
-        for item in bottles.iter().copied().chain(&source_items) {
-            let name = &item.install_name;
-            let version = item.formula.effective_version();
-            if self.unfinished_versions(name)?.contains(&version) {
-                self.remove_unrecorded(name, &version)?;
-            } else if !self.cellar.has_keg(formula_token(name), &version) {
-                self.db.note_unfinished(name, &version)?;
-            }
-        }
-
         let mut installed = 0usize;
         let mut finished: Vec<&PlannedInstall> = Vec::new();
 
@@ -382,6 +372,9 @@ impl Installer {
                                 Ok(()) => {
                                     installed += 1;
                                     finished.push(item);
+                                    if let Err(e) = self.complete_without_setup(item) {
+                                        fail(&item.install_name, e);
+                                    }
                                 }
                                 Err(e) => {
                                     fail(&item.install_name, e);
@@ -419,6 +412,9 @@ impl Installer {
                 Ok(()) => {
                     installed += 1;
                     finished.push(item);
+                    if let Err(e) = self.complete_without_setup(item) {
+                        fail(&item.install_name, e);
+                    }
                 }
                 Err(e) => {
                     fail(&item.install_name, e);
@@ -427,13 +423,6 @@ impl Installer {
             }
         }
 
-        for item in &finished {
-            // The others have their note until the setup has ended.
-            if item.formula.post_install_steps.is_empty() {
-                let version = item.formula.effective_version();
-                self.db.note_finished(&item.install_name, &version)?;
-            }
-        }
         for name in positions.keys() {
             if let Err(e) = self.remove_leftovers(name) {
                 fail(name, e);
@@ -459,8 +448,7 @@ impl Installer {
             report(InstallProgress::PostInstallStarted { name: name.clone() });
             match self.run_post_install(permit, &item.formula).await {
                 Ok(messages) => {
-                    let version = item.formula.effective_version();
-                    self.db.note_finished(&item.install_name, &version)?;
+                    self.complete(item)?;
                     notices.extend(messages.into_iter().map(|message| PostInstallNotice {
                         name: name.clone(),
                         message,
@@ -493,6 +481,38 @@ impl Installer {
         let token = formula_token(name);
         let notes = self.db.list_unfinished()?.into_iter();
         Ok(notes.filter(|note| note.0 == token).map(|n| n.1).collect())
+    }
+
+    /// Note a version just before its folder is made, without what an earlier
+    /// change left of it. A folder that RuBrew does not know gets no note.
+    fn begin_folder(&self, name: &str, version: &str) -> Result<(), Error> {
+        if self
+            .unfinished_versions(name)?
+            .iter()
+            .any(|noted| noted == version)
+        {
+            self.remove_unrecorded(name, version)
+        } else if !self.cellar.has_keg(formula_token(name), version) {
+            self.db.note_unfinished(name, version)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The package has its record, its links and its setup.
+    fn complete(&self, item: &PlannedInstall) -> Result<(), Error> {
+        self.remove_leftovers(&item.install_name)?;
+        self.db
+            .note_finished(&item.install_name, &item.formula.effective_version())
+    }
+
+    /// At once, so that a stop during a later download does not name it. A
+    /// package with a setup keeps its note until the setup has ended.
+    fn complete_without_setup(&self, item: &PlannedInstall) -> Result<(), Error> {
+        if item.formula.post_install_steps.is_empty() {
+            self.complete(item)?;
+        }
+        Ok(())
     }
 
     /// Delete what unfinished changes left of a package: each version folder

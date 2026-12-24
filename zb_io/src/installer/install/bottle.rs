@@ -34,6 +34,7 @@ impl Installer {
         let version = item.formula.effective_version();
         let store_key = &bottle.sha256;
 
+        self.begin_folder(install_name, &version)?;
         // A folder that was there before stays: see [`Installer::unfinished_versions`].
         let is_new = !self.cellar.has_keg(formula_name, &version);
         let clean_up = |_: &Error| {

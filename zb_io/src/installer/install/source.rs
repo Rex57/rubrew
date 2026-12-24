@@ -52,6 +52,7 @@ impl Installer {
             }
         }
 
+        self.begin_folder(install_name, &version)?;
         let keg_path = self.cellar.keg_path(formula_name, &version);
         let previous_keg_backup =
             Self::backup_existing_source_keg(&keg_path, formula_name, &version)?;
