@@ -499,9 +499,12 @@ impl Installer {
         }
     }
 
-    /// The package has its record, its links and its setup.
+    /// The package has its record, its links and its setup. Its own note goes
+    /// last: until then, the next install comes here again.
     fn complete(&self, item: &PlannedInstall) -> Result<(), Error> {
-        self.remove_leftovers(&item.install_name)?;
+        for name in item.formula.oldnames.iter().chain([&item.install_name]) {
+            self.remove_leftovers(name)?;
+        }
         self.db
             .note_finished(&item.install_name, &item.formula.effective_version())
     }

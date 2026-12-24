@@ -6,6 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::time::Duration;
 
+use serde_json::json;
 use support::{Computer, Run, names_in, package, wait_until};
 
 const CURRENT: &str = "Everything is up to date.\n";
@@ -173,6 +174,84 @@ async fn an_upgrade_killed_after_the_old_version_is_gone() {
         assert_eq!(computer.ok(&["remove", "hello"]).out, "Removed hello.\n");
         nothing_is_left(&computer);
     }
+}
+
+/// Hello 1.0 is installed, and the list has it as hi 2.0 now.
+async fn with_a_new_name() -> Computer {
+    let computer = Computer::new(&[package("hello", "1.0"), package("hi", "2.0")]).await;
+    computer.ok(&["install", "hello"]);
+    let hi = package("hi", "2.0").listed("oldnames", json!(["hello"]));
+    computer.serve(&[hi]).await;
+    computer.age_list();
+    computer
+}
+
+fn only_hi_is_there(computer: &Computer) {
+    assert_eq!(computer.ok(&["list"]).out, "hi 2.0\n");
+    assert_eq!(names_in(&computer.root.join("Cellar")), ["hi"]);
+    assert_eq!(computer.program("hi").unwrap(), "hi 2.0");
+    let upgrade = computer.ok(&["upgrade"]);
+    assert_eq!((upgrade.out.as_str(), upgrade.err.as_str()), (CURRENT, ""));
+    assert_eq!(computer.unfinished(), 0);
+}
+
+#[tokio::test]
+async fn an_upgrade_to_a_new_name() {
+    let computer = with_a_new_name().await;
+    let upgrade = computer.ok(&["upgrade"]);
+    let text = "Upgraded hello from 1.0 to 2.0.";
+    assert!(upgrade.out.contains(text), "{}", upgrade.out);
+    assert_eq!(upgrade.err, "");
+    only_hi_is_there(&computer);
+}
+
+#[tokio::test]
+async fn a_killed_upgrade_to_a_new_name() {
+    // Before the note of hi, before its record, and before the note of hello goes.
+    for change in [
+        "INSERT ON unfinished WHEN NEW.name = 'hi'",
+        "INSERT ON installed_kegs",
+        "DELETE ON unfinished",
+    ] {
+        let computer = with_a_new_name().await;
+        computer.hold_database(change);
+        computer.kill_when(&["upgrade"], || {
+            let hi = computer.kegs("hi").len() == 1 && computer.root.join("bin/hi").exists();
+            computer.kegs("hello").is_empty() && (change != "DELETE ON unfinished" || hi)
+        });
+        computer.release_database();
+        let upgrade = computer.rubrew(&["upgrade"]);
+        upgrade.ends(1);
+        assert!(upgrade.err.contains(&not_complete("hello")), "{change}");
+
+        computer.ok(&["install", "hello"]);
+        only_hi_is_there(&computer);
+    }
+}
+
+/// The new name is complete, and a remove of the old one stopped.
+#[tokio::test]
+async fn an_unfinished_old_name_beside_the_complete_new_one() {
+    let computer = with_a_new_name().await;
+    computer.ok(&["install", "hi"]);
+    computer.hold_database("DELETE ON unfinished");
+    computer.kill_when(&["remove", "hello"], || computer.kegs("hello").is_empty());
+    computer.release_database();
+    let upgrade = computer.rubrew(&["upgrade"]);
+    upgrade.ends(1);
+    assert_eq!(upgrade.err, not_complete("hello"));
+
+    computer.ok(&["install", "hello"]);
+    only_hi_is_there(&computer);
+}
+
+/// A record of the old name, and its folder, stay.
+#[tokio::test]
+async fn an_installed_old_name_beside_the_new_one() {
+    let computer = with_a_new_name().await;
+    computer.ok(&["install", "hi"]);
+    assert_eq!(computer.ok(&["list"]).out, "hello 1.0\nhi 2.0\n");
+    assert_eq!(computer.program("hello").unwrap(), "hello 1.0");
 }
 
 /// `change` meets a file of the user in the place of a link.

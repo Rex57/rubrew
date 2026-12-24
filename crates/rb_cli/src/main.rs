@@ -213,11 +213,14 @@ fn short_name(name: String) -> String {
 }
 
 async fn install(installer: &mut Installer, names: Vec<String>) -> Result<bool, Error> {
+    let unfinished = installer.list_unfinished()?;
     let mut wanted = Vec::new();
     for name in names {
-        let name = installer.package_name(&short_name(name)).await?;
+        let typed = short_name(name);
+        let name = installer.package_name(&typed).await?;
         match installer.get_installed(&name) {
-            Some(keg) if installer.has_installed_keg(&name) => {
+            // An old name can have a note of its own: the install takes it away.
+            Some(keg) if installer.has_installed_keg(&name) && !unfinished.contains(&typed) => {
                 say!("{name} {} is already installed.", keg.version);
             }
             _ => wanted.push(name),
