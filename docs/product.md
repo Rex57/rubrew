@@ -1,6 +1,6 @@
 # Product
 
-> Status: draft · Owner: Rex57 · Reviewed: 2026-12-21
+> Status: draft · Owner: Rex57 · Reviewed: 2026-12-24
 
 What RuBrew is for, what it promises, and what it does not do. Nothing here is released yet. The order of the work is in
 the [roadmap](../ROADMAP.md).
@@ -32,17 +32,37 @@ such as `cleanup` and `doctor`. The disk fills up when the user forgets them.
 ## How it cleans itself
 
 1. After each install, upgrade or remove, RuBrew deletes what that change left behind.
-2. At most once a day it does one more check, after a command or when the app is idle. There is no background service.
+2. Once a day it does one more check and repairs what it can: [the daily check](#the-daily-check).
 3. It never deletes a version that still runs, a pinned package, the user's data, or settings that the user changed.
 4. If its own database looks empty or damaged, it deletes nothing.
 5. To go back to an old command-line version, it downloads that version again. For a Mac app it keeps the old version for
    7 days.
+
+## The daily check
+
+macOS or Linux starts `rubrew` once a day. It checks, repairs, and stops. No RuBrew program runs all the time.
+
+| Problem | What RuBrew does |
+|---|---|
+| A link is broken, and its package is good | It makes the link again |
+| A link is broken, and its package is gone | It deletes the link |
+| Files of a package are missing | It downloads the same version again and checks it |
+| A setup step failed | It runs the step again |
+| Work stopped in the middle | It finishes the work or takes it back |
+| A repair needs a different version | It asks first, unless automatic updates are on |
+| The database is damaged | It changes nothing and tells the user |
+
+- The rules of [how it cleans itself](#how-it-cleans-itself) also apply here.
+- If another RuBrew command works at that moment, the check does not wait. It tries again the next day.
+- With the desktop app it is on from the start, and one switch in Settings turns it off. On a server it is off until the
+  user turns it on. RuBrew then checks only after its own commands.
 
 ## How the user knows that all is well
 
 There is no doctor command. RuBrew checks after each change, and once a day: every package starts, every link is right, no
 leftovers, and the database is healthy.
 
+- **`rubrew status`** shows the last check and each repair in the terminal.
 - **A small mop** in the corner of the app shows that RuBrew cleans or checks. A click shows the steps and the last
   check.
 - A fault that RuBrew can repair: it repairs it, and says so there.
@@ -54,7 +74,7 @@ The app shows the work, and the `rubrew` program does it. So the work does not n
 
 | The user | What happens |
 |---|---|
-| Closes the window, and nothing runs | The app ends. Nothing runs in the background |
+| Closes the window, and nothing runs | The app ends. Only the daily check starts later |
 | Closes the window during work | RuBrew asks: finish in the background, or stop safely. "Finish" is the default |
 | Opens the app again during that work | It shows the work at its real level |
 | Kills only the app | The work goes on to its end |
@@ -71,6 +91,32 @@ The app shows the work, and the `rubrew` program does it. So the work does not n
 "Update RuBrew by itself" is a setting. It is off at the start. When a package manager such as RuBrew itself or `apt`
 installed the app, that package manager updates it.
 
+## Moving from another brew
+
+`rubrew migrate` finds the other brews on the computer and installs the same packages in RuBrew. It reads their folders,
+so it works also when their command is broken or gone.
+
+| Other brew | What it records | What RuBrew keeps |
+|---|---|---|
+| Homebrew | Packages, apps, pins, and which packages the user chose | All of it |
+| nanobrew | Packages, apps and pins | The same. A package that no other package needs counts as chosen by the user |
+| zerobrew | Packages only | The packages. "Chosen by the user" works as for nanobrew |
+| wax, stout | They install into Homebrew's folder | What RuBrew finds in that folder |
+
+1. RuBrew shows what it found, and what it cannot move, with the reason.
+2. The user says yes. RuBrew downloads each package again. It never copies program files, because the old folder's name is
+   inside them.
+3. It checks that each package starts, and puts its own programs first in the terminal.
+4. The old brew stays as it is. At the end, RuBrew asks whether to remove the old packages. "Keep" is the default.
+
+- **A stop in the middle is safe:** the next `rubrew migrate` goes on with the packages that are missing.
+- **Data of a service,** such as a database, is copied and never moved. RuBrew stops the old service first, and it asks
+  before that.
+- **Mac apps** stay in `/Applications`. RuBrew takes over their updates, with no new download.
+- One folder can have two names: nanobrew can own `/opt/homebrew`. RuBrew counts it once.
+
+The [roadmap](../ROADMAP.md) shows when each part comes: tools first, then services, Mac apps and third-party sources.
+
 ## Where things are
 
 Packages, the database and the `rubrew` program are in `/opt/rubrew`. It is a normal folder, not a container: programs in
@@ -78,7 +124,7 @@ it run like all other programs on the computer. These things must be outside:
 
 - one line in the shell file, so that the terminal finds the programs
 - Mac apps, in `/Applications`
-- files for services that start by themselves
+- files for services that start by themselves, and for the daily check
 - settings of the desktop app
 
 One remove command will delete all of them. It asks about the apps first and shows what stays.
@@ -172,7 +218,8 @@ names them.
 ## What RuBrew does not do
 
 - It does not make packages. Homebrew makes and hosts them.
-- It does not change a Homebrew, nanobrew or zerobrew install.
+- It does not change a Homebrew, nanobrew or zerobrew install, unless the user says yes to that in a
+  [migration](#moving-from-another-brew).
 
 ## Words
 

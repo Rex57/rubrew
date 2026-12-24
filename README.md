@@ -2,7 +2,7 @@
 
 # RuBrew
 
-> Status: draft · Owner: Rex57 · Reviewed: 2026-12-21
+> Status: draft · Owner: Rex57 · Reviewed: 2026-12-24
 
 **Press. Pour. Enjoy. We wash the glass.**
 
@@ -17,7 +17,8 @@ RuBrew is a package manager for macOS and Linux that installs Homebrew packages.
 ## The plan
 
 - **`rubrew`, the command-line program.** It installs, upgrades and removes Homebrew packages in its own folder,
-  `/opt/rubrew`. It does not need Homebrew, and it does not touch a Homebrew install.
+  `/opt/rubrew`. It does not need Homebrew. It can move your packages from Homebrew,
+  nanobrew or zerobrew, and it changes the old install only when you say yes.
 - **RuBrew for the desktop.** An app built with [GPUI](https://github.com/zed-industries/gpui), for people who like a window more than a terminal.
 
 There will be two downloads:

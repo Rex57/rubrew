@@ -1,8 +1,30 @@
 # Decisions
 
-> Status: draft · Owner: Rex57 · Reviewed: 2026-12-21
+> Status: draft · Owner: Rex57 · Reviewed: 2026-12-24
 
 A log, newest entry on top. Old entries keep their words. Open decisions are in the [roadmap](../ROADMAP.md).
+
+## D18. Services come before the desktop app, and eight missing functions are in the roadmap (2026-12-24)
+
+New in the [roadmap](../ROADMAP.md): Brewfile, shell setup with completions, reinstall, a choice of the active version,
+`rubrew status`, update and remove of RuBrew itself, and third-party sources. Services moved from place 8 to place 5.
+**Why:** `services` is 3% of all Homebrew runs (30 days to 2026-12-22), and 14 of the 200 tools that people install most
+can run as a service. Servers need them, and servers have no desktop app.
+**Not in version 1:** `vulns`, `version-install`, and the name `brew` for scripts.
+
+## D17. Migration from every other brew, in parts (2026-12-24)
+
+`rubrew migrate` reads Homebrew, nanobrew and zerobrew. The rules are in
+[Product](product.md#moving-from-another-brew). The tools move with the first release. Services, Mac apps and third-party
+sources move when RuBrew can handle them.
+**Why with the first release:** almost every new user comes from another brew.
+**Why RuBrew reads the folders:** zerobrew's own `migrate` needs a working `brew` command, and it moves no apps.
+
+## D16. A daily check and repair, started by the system (2026-12-24)
+
+This changes the earlier rule "no background service". The rules are in [Product](product.md#the-daily-check).
+**Why:** without it, RuBrew finds a broken package only when the user starts RuBrew.
+**Why not a program that always runs:** it uses memory all day, and one check a day is enough.
 
 ## D15. Logos come with RuBrew, from a list checked by hand (2026-12-21)
 
